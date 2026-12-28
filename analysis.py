@@ -21,6 +21,7 @@ from pathlib import Path
 
 import energy_model
 import faults
+import filefinder
 from energy_model import VERSION as ENERGY_VERSION
 
 AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".flac", ".wav", ".aif", ".aiff", ".opus", ".ogg"}
@@ -245,6 +246,7 @@ def _load(path: str):
     import essentia.standard as es
     essentia.log.infoActive = False
     essentia.log.warningActive = False
+    filefinder.must_be_here(path)
     return es.MonoLoader(filename=path, sampleRate=44100)()
 
 
@@ -363,6 +365,7 @@ def read_tags(path: str) -> dict:
     import mutagen
     out = {"title": None, "artist": None, "genre": None, "duration": None}
     try:
+        filefinder.must_be_here(path)
         m = mutagen.File(path, easy=True)
         if m is not None:
             g = lambda k: (m.get(k) or [None])[0]  # noqa: E731
@@ -520,13 +523,16 @@ class Analyzer:
             if p.suffix.lower() not in AUDIO_EXTS or p.name.startswith(".") or any(x in p.parts for x in exclude):
                 continue
             st = p.stat()
-            row = self.store.get(str(p))
-            if not row or row["size"] != st.st_size or abs((row["mtime"] or 0) - st.st_mtime) > 1:
+            row, in_cloud = self.store.get(str(p)), filefinder.cloud_only(st)
+            new = not row or row["size"] != st.st_size or abs((row["mtime"] or 0) - st.st_mtime) > 1
+            if new and in_cloud:
+                row = {"path": str(p), "title": p.stem, "status": "error", "error": str(filefinder.InCloud())}
+            elif new:
                 self.queue(str(p))
                 row = {"path": str(p), "title": p.stem, "status": "analyzing"}
             else:
                 row["status"] = "error" if row.get("error") else "ready"
-                if not row.get("error") and row.get("energy_v") != ENERGY_VERSION:
+                if not row.get("error") and row.get("energy_v") != ENERGY_VERSION and not in_cloud:
                     self.queue(str(p), energy_only=True)     # scored by an older energy formula
             row["added"] = st.st_mtime
             row["folder"] = p.parent.name if p.parent != folder else ""
@@ -571,7 +577,10 @@ class Analyzer:
             row = self.store.get(path) or {}
             energy = row.get("energy")
             try:
+                filefinder.must_be_here(path)
                 energy = self._analyze(path, refresh_energy, row.get("bpm"))
+            except filefinder.InCloud:          # scored once it is here
+                return
             except Exception:  # noqa: BLE001
                 pass                            # keep the old score rather than retrying forever
             self.store.update(path, energy=energy, energy_v=ENERGY_VERSION)
@@ -581,6 +590,8 @@ class Analyzer:
 
     def _work(self, path: str) -> None:
         try:
+            if not filefinder.usable(path):         # nothing is kept, so the next scan looks again
+                return
             st = os.stat(path)
             tags = read_tags(path)
             row = {"path": path, "size": st.st_size, "mtime": st.st_mtime, "title": tags["title"],
@@ -588,6 +599,8 @@ class Analyzer:
             genre, source = (tags["genre"], "tag") if norm_genre(tags["genre"]) else (None, None)
             try:
                 row.update(self._analyze(path))
+            except filefinder.InCloud:
+                return
             except Exception as e:  # noqa: BLE001
                 row.update(error=f"Couldn't analyze audio: {faults.report(e)}", duration=tags["duration"])
             if not genre:
@@ -608,6 +621,7 @@ class Analyzer:
 def write_tags(path: str, bpm: float | None, key: str | None, genre: str | None) -> None:
     """Save BPM / key / genre into the file so rekordbox shows them on import, over any it already has."""
     import mutagen
+    filefinder.must_be_here(path)
     ext = Path(path).suffix.lower()
     if ext in (".mp3", ".aif", ".aiff", ".wav"):            # all three keep ID3 tags (AIFF / WAV in a chunk)
         from mutagen.id3 import ID3, TBPM, TCON, TKEY, ID3NoHeaderError

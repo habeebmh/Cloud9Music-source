@@ -14,6 +14,7 @@ from flask import Blueprint, jsonify, request, send_file
 
 import beatgrid
 import faults
+import filefinder
 import gridjobs
 import hotcues
 import mediain
@@ -339,29 +340,32 @@ def tags(bid):
     return jsonify(CTX["batches"].write_tags(bid))
 
 
-def _batch_file(bid: str, i: int) -> str | None:
-    """The file of track i in a batch (only files a batch holds can be played)."""
+def _batch_file(bid: str, i: int) -> tuple[str | None, str]:
+    """The file of track i in a batch (only files a batch holds can be played), or None and why not."""
+    gone = "That file isn't there any more (moved, renamed, or its drive was unplugged)."
     b = CTX["batches"].batches.get(bid)
     if not b or not (0 <= i < len(b["items"])):
-        return None
+        return None, gone
     path = b["items"][i].get("path")
-    return path if path and Path(path).is_file() else None
+    if filefinder.usable(path):
+        return path, ""
+    return None, str(filefinder.InCloud()) if path and os.path.isfile(path) else gone
 
 
 @bp.get("/api/grid/batch/<bid>/track/<int:i>/audio")
 def track_audio(bid, i):
     """The track's audio for the player (with byte ranges, so it can seek)."""
-    path = _batch_file(bid, i)
+    path, why = _batch_file(bid, i)
     if not path:
-        return jsonify(error="That file isn't there any more (moved, renamed, or its drive was unplugged)."), 404
+        return jsonify(error=why), 404
     return send_file(path, conditional=True, max_age=0)
 
 
 @bp.get("/api/grid/batch/<bid>/track/<int:i>/wave")
 def track_wave(bid, i):
-    path = _batch_file(bid, i)
+    path, why = _batch_file(bid, i)
     if not path:
-        return jsonify(error="That file isn't there any more (moved, renamed, or its drive was unplugged)."), 404
+        return jsonify(error=why), 404
     try:
         return jsonify(waveform.get(path, Path(path).stat().st_mtime))
     except Exception as e:  # noqa: BLE001 - an unreadable file: say so in the player
@@ -371,9 +375,9 @@ def track_wave(bid, i):
 @bp.post("/api/grid/batch/<bid>/track/<int:i>/snap")
 def track_snap(bid, i):
     """The kick nearest {t}, for a song at {bpm}: {t} (null when there's no clear one). Changes nothing."""
-    path = _batch_file(bid, i)
+    path, why = _batch_file(bid, i)
     if not path:
-        return jsonify(error="That file isn't there any more (moved, renamed, or its drive was unplugged)."), 404
+        return jsonify(error=why), 404
     data = request.get_json(silent=True) or {}
     try:
         t, bpm = float(data["t"]), float(data["bpm"])

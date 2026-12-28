@@ -24,6 +24,8 @@ from pathlib import Path
 
 import numpy as np
 
+import filefinder
+
 VERSION = 1            # bump when the measurements change, so saved ones are redone
 SR, N, HOP = 22050, 4096, 512
 FPS = SR / HOP
@@ -38,6 +40,7 @@ def decode(path: str, ffmpeg: str, start: float = 0.0, seconds: float = WINDOW) 
     """Mono 22 kHz samples from one stretch of a local file. Only that stretch is decoded, so a 3-hour set is fine.
     'file:' keeps ffmpeg from reading the name as a URL; -protocol_whitelist stops a playlist-like file inside from
     pointing it at the network or other files; the timeout stops a file built to hang it."""
+    filefinder.must_be_here(path)
     raw = subprocess.run([ffmpeg, "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-ss", f"{max(0.0, start):.2f}", "-t", f"{seconds:.2f}",
                           "-i", "file:" + str(path), "-map", "0:a:0", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
                          capture_output=True, check=True, timeout=120).stdout
@@ -47,6 +50,7 @@ def decode(path: str, ffmpeg: str, start: float = 0.0, seconds: float = WINDOW) 
 def duration(path: str) -> float | None:
     try:
         import mutagen
+        filefinder.must_be_here(path)
         f = mutagen.File(path)
         return float(f.info.length) if f and f.info else None
     except Exception:  # noqa: BLE001
@@ -230,7 +234,7 @@ class Library:
                 saved = {r[0]: r[1:] for r in db.execute("SELECT path, size, mtime, v, features FROM sound")}
             todo = [p for p, (size, mtime) in stamps.items()
                     if not (p in saved and saved[p][0] == size and abs((saved[p][1] or 0) - mtime) <= 1
-                            and saved[p][2] == VERSION)]
+                            and saved[p][2] == VERSION) and filefinder.usable(p)]
             if todo:
                 self._analyze(todo, stamps, progress, cancelled)
                 with self._db() as db:
@@ -252,6 +256,8 @@ class Library:
                     feats = _pack(job.result())
                 except BrokenProcessPool:
                     raise
+                except filefinder.InCloud:          # not kept, so it is measured once it is here
+                    continue
                 except Exception as e:  # noqa: BLE001  (a damaged file: remember it, so it isn't retried every time)
                     error = str(e)[:120]
                 with self._db() as db:

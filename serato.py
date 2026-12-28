@@ -139,6 +139,7 @@ def _track(path: str, rel: str, meta: dict) -> bytes:
     meta = dict(meta)
     try:                                                     # exact length, bitrate, sample rate, year: from the file
         import mutagen
+        filefinder.must_be_here(path)
         mf = mutagen.File(path, easy=True)
         info = getattr(mf, "info", None)
         if info and getattr(info, "length", None):
@@ -438,6 +439,8 @@ def _not_restored(reasons: dict[str, str], restored: int) -> str:
     said = f"Undo restored {restored} of {restored + len(reasons)} files."
     for reason, before, after in (
             ("blocked", "It couldn't restore", "Make them writable or connect their drive, then use Undo again."),
+            ("cloud", "These songs are only in the cloud, so they weren't touched",
+             "Download them to this Mac, then use Undo again."),
             ("damaged", "These files are damaged", "Put a good copy in the same place or delete the damaged file, then "
                                                    "use Undo again."),
             ("changed", "These songs changed after the send, so they stay as they are now",
@@ -446,7 +449,7 @@ def _not_restored(reasons: dict[str, str], restored: int) -> str:
         names = ", ".join(os.path.basename(p) for p, why in reasons.items() if why == reason)
         if names:
             said += f" {before}: {names}. {after}"
-    for full in sorted(set(reasons.values()) - {"blocked", "damaged", "changed"}):
+    for full in sorted(set(reasons.values()) - {"blocked", "damaged", "changed", "cloud"}):
         said += f" {full.replace('try again', 'use Undo again')}"
     return said
 
@@ -644,7 +647,7 @@ def send_analysis(items: list[dict], data_dir: Path, hot_cues: bool = True) -> d
 
 def _undo_analysis(m: dict, data_dir: Path) -> tuple[dict[str, str], int]:
     """Restore each file's tags: (why each of the others wasn't, files restored). The reason is "changed", "blocked",
-    "damaged", or the sentence that names a full disk."""
+    "damaged", "cloud", or the sentence that names a full disk."""
     import mutagen
     from mutagen.id3 import GEOB, TBPM, TCON, TKEY
     sent_f, sent_before = data_dir / "sent-serato.json", m.get("sent_before") or {}
@@ -652,7 +655,11 @@ def _undo_analysis(m: dict, data_dir: Path) -> tuple[dict[str, str], int]:
     left, restored = {}, 0
     for path, saved in m["tags"].items():
         try:
-            before, f = os.stat(path), mutagen.File(path)
+            before = os.stat(path)
+            if filefinder.cloud_only(before):
+                left[path] = "cloud"
+                continue
+            f = mutagen.File(path)
             if f.tags is None:
                 f.add_tags()
             held = _held(f)

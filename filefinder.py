@@ -146,6 +146,20 @@ def usable(path: str | None) -> bool:
     return info is not None and not cloud_only(info)
 
 
+class InCloud(RuntimeError):
+    """A song whose data isn't on this Mac: opening it would download it."""
+
+    def __init__(self, message: str = "It's only in the cloud. Download it to this Mac, then try again."):
+        super().__init__(message)
+
+
+def must_be_here(path) -> None:
+    """Call right before opening a song. A file that isn't there at all is left to whatever opens it."""
+    info = _stat(str(path))
+    if info and cloud_only(info):
+        raise InCloud
+
+
 def own_files(track: dict, roots: tuple) -> list[str]:
     """The files that fit best at the places the library records for a song. More than one: they can't be told apart.
 

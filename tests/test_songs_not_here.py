@@ -48,12 +48,14 @@ class Songs(unittest.TestCase):
         return items[0]
 
 
-class CloudOnly(Songs):
+class InTheCloud(Songs):
     def setUp(self):
         super().setUp()
         inode = self.song.stat().st_ino
         self.patch(filefinder, "cloud_only", lambda info: info.st_ino == inode)
 
+
+class CloudOnly(InTheCloud):
     def test_no_preview(self):
         self.patch(app.analysis, "find_drop", side_effect=AssertionError("opened"))
         self.assertIsNone(app.clip_of(str(self.song))[0])
@@ -88,6 +90,152 @@ class CloudOnly(Songs):
         report = app.serato.send_analysis([{"path": str(self.song), "title": "Edit"}], TMP / "data")
         write.assert_not_called()
         self.assertEqual((report["sent"], [s["title"] for s in report["skipped"]]), (0, ["Edit"]))
+
+
+OPENED = []
+sys.addaudithook(lambda event, args: OPENED.append(str(args)) if event in ("open", "subprocess.Popen") else None)
+
+
+class NeverOpened(InTheCloud):
+    """Every function that opens a song leaves a cloud-only one alone, whoever calls it."""
+
+    def quiet(self, call):
+        OPENED.clear()
+        with mock.patch("essentia.standard.MonoLoader", side_effect=AssertionError("opened")):
+            try:
+                said = call()
+            except filefinder.InCloud as e:
+                said = str(e)
+        self.assertEqual([o for o in OPENED if self.song.name in o], [])
+        return said
+
+    def test_the_functions_that_open_a_song(self):
+        import beatgrid, genresound, lyrics, ratetest, serato, setid, soundmatch, structure, waveform  # noqa: E401
+        path, analysis, mediain = str(self.song), app.analysis, app.mediain
+        for name, call in {
+                "tags read": lambda: analysis.read_tags(path), "tags written": lambda: analysis.write_tags(path, 120, "Am", None),
+                "song analyzed": lambda: analysis.analyze_audio(path), "energy": lambda: ratetest._measure(path),
+                "grid": lambda: beatgrid.analyze(path, {}), "phrases": lambda: structure.reanalyze(path, [], 200),
+                "waveform": lambda: waveform.get(path, 1), "kick": lambda: waveform.snap(path, 2, 1, 120),
+                "title": lambda: mediain.title_from_path(path), "length": lambda: mediain.duration_of(path),
+                "decoded": lambda: mediain.decode(path), "set clip": lambda: setid._clip_wav(path, 0),
+                "sound length": lambda: soundmatch.duration(path), "sound": lambda: soundmatch.decode(path, "ffmpeg"),
+                "genre": lambda: genresound._excerpts(path, "ffmpeg", 200),
+                "lyrics tag": lambda: lyrics.write_advisory(path, True),
+                "same length": lambda: app.downloader.same_length(path, 100),
+                "crate entry": lambda: serato._track(path, "edit.wav", {})}.items():
+            with self.subTest(name):
+                self.quiet(call)
+
+    def test_the_sync_tab_does_not_open_it_to_learn_its_name(self):
+        self.assertEqual(self.quiet(lambda: app.synctab._spellings(str(self.song))), [str(self.song)])
+
+    def test_the_energy_test_does_not_read_the_serato_library(self):
+        import ratetest
+        with mock.patch.dict(ratetest.CTX, library=lambda: None, serato_paths=lambda: [str(self.song)], downloads=lambda: []):
+            self.assertEqual(self.quiet(ratetest.candidates), {})
+
+    def test_a_download_waits_until_it_is_here(self):
+        path = str(self.song)
+        queued = self.patch(app.ANALYZER, "queue")
+        row, = app.ANALYZER.scan(self.song.parent)
+        queued.assert_not_called()
+        self.assertEqual(row["status"], "error")
+        self.assertIn("in the cloud", row["error"])
+        self.quiet(lambda: app.ANALYZER._work(path))
+        self.quiet(lambda: app.ANALYZER._work_energy(path))
+        self.assertIsNone(app.STORE.get(path))
+
+    def test_lyrics_wait_too(self):
+        app.STORE.put({"path": str(self.song), "size": 1000, "mtime": 1})
+        self.addCleanup(app.STORE.put, {"path": str(self.song)})
+        self.quiet(lambda: app.lyrics._run(str(self.song)))
+        self.assertIsNone(app.STORE.get(str(self.song)).get("lyrics_v"))
+
+    def test_the_sound_match_measures_it_later(self):
+        library = app.setid.CTX["sound_library"]
+        self.assertEqual(self.quiet(lambda: library.measurements([str(self.song)])), {})
+        with library._db() as db:
+            self.assertEqual(db.execute("SELECT path FROM sound WHERE path=?", (str(self.song),)).fetchall(), [])
+
+
+class AnalyzedThenInTheCloud(InTheCloud):
+    def setUp(self):
+        super().setUp()
+        self.item = {"i": 0, "path": str(self.song), "status": "done", "title": "Edit",
+                     "result": {"bpm": 120.0, "key": "Am", "duration": 200.0,
+                                "sections": [{"start": 0.0, "end": 200, "bpm": 120.0, "beat": 1}]}}
+        app.GRIDS.batches["c"] = {"id": "c", "items": [self.item], "status": "done", "options": {}}
+        self.addCleanup(app.GRIDS.batches.pop, "c")
+        self.client = app.app.test_client()
+        self.client.environ_base["HTTP_HOST"] = "127.0.0.1:5005"
+
+    def test_the_player_says_so(self):
+        for call in (lambda u: self.client.get(u + "audio"), lambda u: self.client.get(u + "wave"),
+                     lambda u: self.client.post(u + "snap", json={"t": 1, "bpm": 120})):
+            r = call("/api/grid/batch/c/track/0/")
+            self.assertEqual(r.status_code, 404)
+            self.assertIn("in the cloud", r.get_json()["error"])
+
+    def test_its_tags_are_not_written_and_the_list_says_so(self):
+        before = self.song.stat()
+        done = app.GRIDS.write_tags("c")
+        self.assertEqual((done["written"], self.song.stat()), (0, before))
+        self.assertIn("then try again", done["failed"][0])
+
+    def test_phrases_are_not_worked_out_again(self):
+        self.patch(app.GRIDS, "procs", mock.Mock())
+        patch = {"version": 1, "sections": [{"start": 0.0, "bpm": 121.0, "beat": 1}], "phrases": ["old"]}
+        st = self.song.stat()
+        app.GRIDS.store.put_edit(str(self.song), st.st_size, st.st_mtime, patch)
+        self.item["restructuring"] = True
+        app.GRIDS._restructure(str(self.song), patch, 200.0)
+        app.GRIDS.procs.submit.assert_not_called()
+        self.assertFalse(self.item["restructuring"])
+
+    def test_stems_and_cloud_catch_refuse_it_by_name(self):
+        for where in ("stems", "setid"):
+            with mock.patch.object(getattr(app, where), "_new_job" if where == "stems" else "new_job",
+                                   side_effect=AssertionError("queued")):
+                r = self.client.post(f"/api/{where}", json={"files": [str(self.song)]})
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("edit.wav is only in the cloud", r.get_json()["error"])
+
+    def test_a_set_that_was_caught_is_not_played(self):
+        with mock.patch.dict(app.setid.CTX["jobs"], {"j": {"id": "j", "src": {"path": str(self.song)}, "status": "done"}}):
+            r = self.client.get("/api/setid/j/audio")
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("in the cloud", r.get_json()["error"])
+
+    def test_nor_are_stems(self):
+        with mock.patch.dict(app.stems.CTX, out_root=self.song.parent), \
+                mock.patch.dict(app.stems.CTX["jobs"], {"j": {"id": "j", "status": "done", "format": "wav", "stems": {
+                    "vocals": str(self.song), "drums": str(self.song)}}}):
+            r = self.client.get("/api/stems/j/audio/vocals")
+            merged = self.client.post("/api/stems/j/merge", json={"names": ["vocals", "drums"]})
+        for answer, status in ((r, 404), (merged, 400)):
+            self.assertEqual(answer.status_code, status)
+            self.assertIn("in the cloud", answer.get_json()["error"])
+
+    def test_a_file_name_that_matches_is_not_playable(self):
+        index = filefinder.FileIndex()
+        index.by_name["edit.wav"] = [str(self.song)]
+        self.track["title"] = "Another title"
+        self.track["artist"] = ""
+        self.track["found_path"] = None
+        with mock.patch.dict(app.mediain.CTX, library=lambda: (self.lib, {}), index=index), \
+                mock.patch.object(app.mediain, "_ensure_index", return_value=False):
+            found, = app.mediain.search("edit")["results"]
+        self.assertEqual((found["path"], found["playable"]), (None, False))
+        self.assertIn("in the cloud", found["where"])
+
+    def test_nor_does_cloud_catch_say_you_have_it(self):
+        index = filefinder.FileIndex()
+        index.built_at, index.volumes = 1e12, index.mounted_volumes()
+        index.by_name["edit.wav"] = [str(self.song)]
+        with mock.patch.dict(app.setid.CTX, library=lambda: (None, {}), index=index):
+            found, = app.setid.HaveIndex().find("Edit", "")
+        self.assertEqual((found["path"], found["on_disk"]), (None, False))
 
 
 class Unclear(Songs):

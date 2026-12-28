@@ -24,6 +24,7 @@ from yt_dlp.version import __version__ as YTDLP_VERSION
 
 import analysis
 import faults
+import filefinder
 import history
 import lyrics
 import mediain
@@ -794,6 +795,7 @@ def same_length(path: str, duration) -> bool:
     if not length:
         try:
             import mutagen
+            filefinder.must_be_here(path)
             length = getattr(getattr(mutagen.File(path), "info", None), "length", None)
         except Exception:  # noqa: BLE001 - unreadable: keep the old behaviour
             length = None

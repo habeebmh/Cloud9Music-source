@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 import faults
+import filefinder
 import mediain
 import stems
 
@@ -264,6 +265,7 @@ def check(path: str) -> dict:
 def write_advisory(path: str, explicit: bool) -> None:
     """iTunes' advisory tag, and Explicit / Clean in Grouping unless Grouping holds something of yours."""
     import mutagen
+    filefinder.must_be_here(path)
     label, code = ("Explicit", 1) if explicit else ("Clean", 2)
     ours = ("", "Explicit", "Clean")
     ext = Path(path).suffix.lower()
@@ -325,10 +327,12 @@ def _run(path: str) -> None:
     started = time.time()
     while path in analyzer.pending and time.time() - started < 600:   # let BPM / key finish with the file first
         time.sleep(1)
-    if not os.path.isfile(path):
+    if not filefinder.usable(path):
         return
     try:
         res = check(path)
+    except filefinder.InCloud:                                # not checked, so it can be asked for again
+        return
     except Exception as e:  # noqa: BLE001
         store.update(path, explicit=None, explicit_hits=None, lyrics_v=VERSION,
                      lyrics_note=f"Couldn't check the lyrics: {faults.report(e)}")

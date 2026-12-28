@@ -738,7 +738,7 @@ def api_music_check_lyrics():
     """Explicit / Clean for downloads from before the check (or from while it was off), when you ask."""
     paths = (request.get_json(silent=True) or {}).get("paths") or []
     queued = sum(lyrics.queue(p, asked=True) for p in paths
-                 if isinstance(p, str) and Path(p).is_file() and DOWNLOAD_DIR in Path(p).parents)
+                 if isinstance(p, str) and filefinder.usable(p) and DOWNLOAD_DIR in Path(p).parents)
     return jsonify(queued=queued)
 
 
@@ -976,6 +976,8 @@ def clip_of(path: str | None, cues: list | None = None) -> tuple[Path | None, di
         return None, {"error": "This song's file isn't on this Mac or a connected drive."}
     st = os.stat(path)
     with preview_lock:
+        if not filefinder.usable(path):                       # the wait for other previews can be long
+            return None, {"error": str(filefinder.InCloud())}
         info = STORE.preview(path, st.st_size, st.st_mtime)
         if not info:
             found = analysis.find_drop(path, str(VENV_BIN / "ffmpeg"), cues or [])

@@ -401,7 +401,7 @@ def _copies(db, content, shift: float, path: str) -> list:
     Another recording under the same name is left out. When one of the two files isn't here to compare, the copy
     is only trusted when it's byte-for-byte the same size."""
     import beatgrid
-    analyzed, mine = None, filefinder.usable(path)
+    analyzed = None
     from pyrekordbox.masterdb import models
     out = []
     for o in db.query(models.DjmdContent).filter_by(Title=content.Title, ArtistID=content.ArtistID):
@@ -411,7 +411,7 @@ def _copies(db, content, shift: float, path: str) -> list:
         if not content.ArtistID and not same_size:
             continue
         theirs = _file_of(_track_of(o))
-        if theirs and mine:
+        if theirs and filefinder.usable(path):
             trim, later = beatgrid.mp3_trim(theirs), 0.0
             if os.path.getsize(path) != os.path.getsize(theirs) or trim != beatgrid.mp3_trim(path):
                 analyzed = analyzed if analyzed is not None else _opening(path)

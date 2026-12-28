@@ -139,6 +139,24 @@ class FindSong(unittest.TestCase):
         copies = rbsend._copies(db, song, 0.0, self.mine)
         self.assertEqual([(c.ID, round(shift, 4)) for c, shift in copies], [("7", self.item["result"]["rb_shift"])])
 
+    def test_a_song_that_goes_to_the_cloud_while_its_copies_are_compared_is_not_opened(self):
+        self.in_dropbox("song.mp3")
+        copy = {"ArtistID": "5", "FolderPath": "/contents/song.mp3", "FileSize": 3, "ServiceID": 2}
+        db = self.library({"ID": "1", "ArtistID": "5", "FolderPath": self.mine, "FileSize": 3},
+                          copy | {"ID": "7"}, copy | {"ID": "8"})
+        song, inode, gone = rbsend._entry(db, {"rb_id": "1"}), os.stat(self.mine).st_ino, []
+        measured = beatgrid.mp3_trim
+
+        def trim(path):
+            if path == self.mine:
+                self.assertEqual(gone, [])
+                gone.append(path)
+            return measured(path)
+
+        with mock.patch("filefinder.cloud_only", lambda info: bool(gone) and info.st_ino == inode), \
+                mock.patch.object(beatgrid, "mp3_trim", trim):
+            self.assertEqual({c.ID for c, _ in rbsend._copies(db, song, 0.0, self.mine)}, {"7", "8"})
+
     def test_a_cloud_only_file_is_never_opened(self):
         inode = os.stat(self.in_dropbox("song.mp3")).st_ino
         entry = ("7", 40, "/contents/song.mp3", self.item["size"], None, 2)

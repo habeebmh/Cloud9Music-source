@@ -374,6 +374,7 @@ class Batches:
         except OSError:
             return
         try:
+            filefinder.must_be_here(path)
             if self.procs is None:
                 self.procs = ProcessPoolExecutor(max_workers=self.workers + 1, initializer=_exit_with_parent,
                                                  initargs=(os.getpid(),))

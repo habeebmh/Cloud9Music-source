@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import numpy as np
 
+import filefinder
+
 SR = 44100
 N_FFT = 2048
 HOP = 1024
@@ -373,5 +375,6 @@ def reanalyze(path: str, sections: list[dict], duration: float) -> dict:
     import essentia.standard as es
     essentia.log.infoActive = False
     essentia.log.warningActive = False
+    filefinder.must_be_here(path)
     audio = es.MonoLoader(filename=path, sampleRate=SR)()
     return analyze(audio, sections, duration or len(audio) / SR, want_phrases=True, want_vocals=True)
