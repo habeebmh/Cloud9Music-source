@@ -15,6 +15,8 @@ first.
 All of these are in `rbsend.py`.
 
 - `send` matches each song, builds the files in memory, commits the database, then replaces the analysis files.
+- `_entry` finds a song by its ID or path. rekordbox records a Dropbox song without the Dropbox folder, so a file in
+  Dropbox is matched through `filefinder.py, dropbox_files`.
 - `_same_song` looks for a song that isn't found by its ID or path. Title, artist and length must match, and then the
   audio must be the same. If one of the two files isn't on this Mac, the same size in bytes is enough.
 - `build_pqtz`, `build_pqt2` and `build_pssi` make the beat list, the precise grid and the phrases.
@@ -27,7 +29,8 @@ send is lost.
 ## Connected to
 
 - **Used by:** the Analyze & Prep routes, `analyze_tab.py, send_rekordbox, rekordbox_undo`.
-- **Uses:** `hotcues.py` for pads and colours, `gridjobs.py, cues_of` for the cues of a result.
+- **Uses:** `filefinder.py` for where a file is, `hotcues.py` for pads and colours,
+  `gridjobs.py, cues_of` for the cues of a result.
 - **Easy to confuse with:** two rekordbox XML files: the Sync tab's, in [playlist files](playlist-files.md), and
   Analyze & Prep's own (`gridjobs.py, export_grids`).
 

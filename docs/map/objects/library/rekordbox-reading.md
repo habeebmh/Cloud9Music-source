@@ -29,7 +29,9 @@ Playlists that Cloud9Music exported earlier are left out by name, in `playlist_r
 - **Used by:** the [sync engine](sync-engine.md), for the picker, a review and M3U8 files.
 - **Uses:** `beatgrid` from [Serato tags](serato-tags.md), so a grid is already in Serato's form when it leaves here.
 - **Easy to confuse with:** `rekordbox.py, LiveLibrary`. It reads the same database for the other tabs, from its own
-  copy, with its own intelligent playlist code (`rekordbox.py, eval_smartlist`).
+  copy, with its own intelligent playlist code (`rekordbox.py, eval_smartlist`). It finds files with
+  `filefinder.py, relocate`, which opens no song and
+  searches by name for moved ones. `classify_music` may open one to check its length, and never searches.
 
 ## If you change this
 
@@ -38,7 +40,8 @@ Playlists that Cloud9Music exported earlier are left out by name, in `playlist_r
   new column in `SMART_COLUMNS`, or the count and the sync disagree.
 - **Affects:** the export folder names. If the title in `libsync/serato_export.py, make_export` or
   `libsync/xml_export.py, make_library_export` changes, `playlist_rows` must know the new one.
-- **Does not affect:** Playlists and Analyze & Prep, which use `rekordbox.py`, or the send in `rbsend.py`.
+- **Affects:** `dropbox_roots` is also used by `filefinder.py` and `rbsend.py`, for the other tabs.
+- **Does not affect otherwise:** Playlists and Analyze & Prep, which use `rekordbox.py`, or the send in `rbsend.py`.
 
 ## Where it is used
 
