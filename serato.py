@@ -314,13 +314,29 @@ def _undo_serato4(m: dict, bdir: Path, data_dir: Path) -> dict:
 @_plain_errors()
 def send_crate(name: str, songs: list[dict], data_dir: Path) -> dict:
     """songs: [{path, title, artist, genre, bpm, key, duration}]. One crate, in Serato DJ 4's library if
-    there is one, else in each drive's older library."""
+    there is one, else in each drive's older library. A song whose file could be another one is left out, since the
+    crate would list that file under this song's name."""
     if not name.strip():
         raise SendError("This set needs a name. Type one, then send it to Serato again.")
     if running():
         raise SendError("Serato DJ is open. Quit it first: it rewrites its library when it closes.")
-    if os.path.lexists(LIBRARY4):                            # a link to a drive that is away is still Serato DJ 4
-        return _send_serato4(name.strip(), songs, data_dir)
+    whys = [_not_the_song(s) for s in songs]
+    left_out = [{"title": _title(s), "why": why} for s, why in zip(songs, whys) if why]
+    songs = [s for s, why in zip(songs, whys) if not why]
+    if left_out and not songs:
+        raise SendError("None of these songs were sent: " + "; ".join(dict.fromkeys(s["why"] for s in left_out)) + ".")
+    send = _send_serato4 if os.path.lexists(LIBRARY4) else _send_older    # a link to a drive that is away counts too
+    report = send(name.strip(), songs, data_dir)
+    report["skipped"] = left_out + report["skipped"]
+    report["missing"] = [s["title"] for s in left_out] + report["missing"]
+    return report
+
+
+def _not_the_song(song: dict) -> str:
+    return filefinder.UNCLEAR if song.get("unclear") else filefinder.MAYBE_ANOTHER if filefinder.maybe_another(song) else ""
+
+
+def _send_older(name: str, songs: list[dict], data_dir: Path) -> dict:
     groups: dict[Path, list[tuple[str, dict]]] = {}
     missing = []
     for s in songs:

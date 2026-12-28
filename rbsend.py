@@ -484,8 +484,8 @@ def _same_song(it: dict, index: dict, share: Path, used: set) -> tuple[str | Non
 
 def send(items: list[dict], db_path: str, data_dir: Path, name: str, bar1_cue: bool = False,
          hot_cues: bool = True, _allow_running: bool = False) -> dict:
-    """items: [{path, title, artist, size, rb_id?, result}] (result as the Analyze tab keeps it, edits applied;
-    size: the analyzed file's, in bytes)."""
+    """items: [{path, title, artist, size, rb_id?, moved?, result}] (result as the Analyze tab keeps it, edits applied;
+    size: the analyzed file's, in bytes; moved: whether the file was found only by its name)."""
     if rekordbox_running() and not _allow_running:
         raise SendError("Quit rekordbox first. It must be closed while the app writes into its library.")
     db_path = Path(db_path)
@@ -509,10 +509,15 @@ def send(items: list[dict], db_path: str, data_dir: Path, name: str, bar1_cue: b
     db.playlist_xml = None        # playlists aren't touched, so leave rekordbox's playlist file alone
     try:
         matches = [_entry(db, it) for it in items]        # these come first: a song found by title never takes their entry
-        used, index = {c.ID for c in matches if c}, None
-        for it, content in zip(items, matches):
+        sure = [c is None or filefinder.is_the_song(it.get("path"), it.get("size"), _track_of(c), it.get("moved"))
+                for it, c in zip(items, matches)]
+        used, index = {c.ID for c, ok in zip(matches, sure) if c and ok}, None
+        for it, content, ok in zip(items, matches, sure):
             label = it.get("title") or Path(it.get("path") or "").stem
             r = it.get("result") or {}
+            if not ok:
+                report["skipped"].append({"title": label, "why": filefinder.MAYBE_ANOTHER})
+                continue
             if content is None:
                 index = index if index is not None else _song_index(db)
                 cid, why = _same_song(it, index, share, used)

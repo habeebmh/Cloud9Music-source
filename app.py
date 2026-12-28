@@ -963,6 +963,8 @@ def preview_clip(uid: str) -> tuple[Path | None, dict]:
     t = last_sets.get(uid)
     if not t:
         return None, {"error": "Build a set first."}
+    if t.get("unclear"):
+        return None, {"error": f"Not used: {filefinder.UNCLEAR}."}
     lib = lib_state["lib"]
     return clip_of(t.get("found_path") or t.get("path"),
                    getattr(lib, "cues", {}).get(uid[2:], []) if uid.startswith("r:") and lib else [])

@@ -17,6 +17,9 @@ All of these are in `rbsend.py`.
 - `send` matches each song, builds the files in memory, commits the database, then replaces the analysis files.
 - `_entry` finds a song by its ID or path. rekordbox records a Dropbox song without the Dropbox folder, so a file in
   Dropbox is matched through `filefinder.py, own_files`.
+- `filefinder.py, is_the_song` guards that entry. A file found only by its name can be another song, so its size must be
+  exactly the one rekordbox recorded. Otherwise the song is skipped, and its copies too. Analyze & Prep's XML and
+  `serato.py, send_crate` leave such songs out as well.
 - `_same_song` looks for a song that isn't found by its ID or path. Title, artist and length must match, and then the
   audio must be the same. If one of the two files isn't on this Mac, the same size in bytes is enough.
 - `build_pqtz`, `build_pqt2` and `build_pssi` make the beat list, the precise grid and the phrases.
@@ -52,4 +55,4 @@ send is lost.
 
 - Source: [rbsend.py](../../../../rbsend.py)
 - Tests: [recovery](../../../../tests/test_rbsend_recovery.py), [hot cues](../../../../tests/test_rbsend_hotcues.py),
-  [matching](../../../../tests/test_rbsend_match.py)
+  [matching](../../../../tests/test_rbsend_match.py), [moved songs](../../../../tests/test_moved_songs.py)

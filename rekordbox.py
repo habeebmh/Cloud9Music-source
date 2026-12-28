@@ -20,6 +20,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import filefinder
 from analysis import camelot_to_key, display_genre, norm_genre, to_camelot
 
 
@@ -508,8 +509,9 @@ def export_set(name: str, tracks: list[dict], folder: Path) -> dict:
     stamp = time.strftime("%Y-%m-%d %H.%M")
     xml_path = folder / f"{safe} ({stamp}).xml"
     m3u_path = folder / f"{safe} ({stamp}).m3u8"
-    # Use the file's current location if it was found somewhere else on this Mac
-    usable = [dict(t, path=t.get("found_path") or t.get("path")) for t in tracks if t.get("found_path") or t.get("path")]
+    # Use the file's current location if it was found somewhere else on this Mac, but never what could be another song
+    usable = [dict(t, path=t.get("path") if filefinder.maybe_another(t) else t.get("found_path") or t.get("path"))
+              for t in tracks if t.get("found_path") or t.get("path")]
 
     q = lambda v: html.escape(str(v if v is not None else ""), quote=True)  # noqa: E731
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<DJ_PLAYLISTS Version="1.0.0">',

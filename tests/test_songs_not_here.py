@@ -90,6 +90,36 @@ class CloudOnly(Songs):
         self.assertEqual((report["sent"], [s["title"] for s in report["skipped"]]), (0, ["Edit"]))
 
 
+class Unclear(Songs):
+    """More than one file in Dropbox could be the song."""
+
+    def setUp(self):
+        super().setUp()
+        del self.track["found_path"]
+        self.track.update(unclear=True, on_disk=False)
+
+    def test_analyze_says_so(self):
+        item = self.analyze()
+        self.assertEqual(item["status"], "error")
+        self.assertIn("more than one file", item["error"])
+
+    def test_search_says_so(self):
+        with mock.patch.dict(app.mediain.CTX, library=lambda: (self.lib, {}), index=filefinder.FileIndex()), \
+                mock.patch.object(app.mediain, "_ensure_index", return_value=False):
+            found, = app.mediain.search("edit")["results"]
+        self.assertIn("more than one file", found["where"])
+
+    def test_a_preview_says_so(self):
+        with mock.patch.dict(app.last_sets, {"r:1": self.track}):
+            self.assertIn("more than one file", app.preview_clip("r:1")[1]["error"])
+
+    def test_a_serato_crate_says_so(self):
+        self.patch(app.serato, "running", return_value=False)
+        with self.assertRaises(app.serato.SendError) as caught:
+            app.serato.send_crate("Set", [self.track], TMP / "data")
+        self.assertIn("more than one file", str(caught.exception))
+
+
 class CutOff(Songs):
     def test_a_cut_off_file_is_not_analyzed(self):
         self.patch(app.GRIDS, "_analyze", side_effect=AssertionError("opened"))

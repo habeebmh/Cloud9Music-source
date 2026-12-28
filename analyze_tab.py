@@ -163,7 +163,7 @@ def _items_for(src: dict) -> tuple[str, dict, list[dict]]:
             t = lib.by_id[tid]
             items.append({"path": t.get("found_path") or t.get("path"), "xml_path": t.get("path"),
                           "title": t.get("title"), "artist": t.get("artist") or "", "rb_id": tid,
-                          "rb_size": t.get("size")})
+                          "rb_size": t.get("size"), "moved": bool(t.get("moved")), "unclear": bool(t.get("unclear"))})
         where = " › ".join((p.get("path") or []) + [p["name"]])
         kind = {"folder": "folder", "smart": "intelligent playlist"}.get(p.get("kind"), "playlist")
         label = f"rekordbox {kind} · {where}" if kind != "playlist" else f"rekordbox · {where}"

@@ -142,6 +142,9 @@ class Batches:
                 it["status"] = "cancelled"
                 return
             path = it["path"]
+            if it.get("unclear"):
+                it.update(status="error", error=f"Not used: {filefinder.UNCLEAR}.")
+                return
             if not filefinder.usable(path):
                 it.update(status="missing", error="The file isn't on this Mac or a connected drive.")
                 return
@@ -463,10 +466,21 @@ class Batches:
         done = [it for it in b["items"] if it["status"] == "done" and it.get("result")]
         if not done:
             raise ValueError("Nothing analyzed yet in this batch.")
-        res = export_grids(b["name"], done, folder, cue=b["options"].get("first_beat_cue"),
+        sure, others = [], []
+        for it in done:                                      # importing writes to the entry at `xml_path`
+            (sure if self._is_the_song(it) else others).append(it)
+        if not sure:
+            raise ValueError(f"Nothing was exported: {filefinder.MAYBE_ANOTHER}.")
+        res = export_grids(b["name"], sure, folder, cue=b["options"].get("first_beat_cue"),
                            app_version=app_version, hot_cues=b["options"].get("hot_cues", True))
+        res["skipped"] = [{"title": it.get("title") or Path(it["path"]).stem, "why": filefinder.MAYBE_ANOTHER}
+                          for it in others]
         b["export"] = res
         return res
+
+    def _is_the_song(self, it: dict) -> bool:
+        recorded = {"path": it.get("xml_path") or it["path"], "size": it.get("rb_size")}
+        return filefinder.is_the_song(it["path"], self.store.size(it["path"]), recorded, it.get("moved"))
 
     # ---------------------------------------------------------------- views
     @staticmethod

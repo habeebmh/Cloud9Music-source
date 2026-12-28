@@ -170,11 +170,12 @@ def search(q: str, limit: int = 60) -> dict:
         if all(w in hay for w in words):
             p = t.get("found_path") or t.get("path") or ""
             on_disk = filefinder.usable(p)
+            where = where_label(p) if on_disk else "more than one file fits" if t.get("unclear") else "file not found"
             if p in seen:
                 continue
             seen.add(p)
             out.append({"path": p if on_disk else None, "artist": t.get("artist") or "", "title": t.get("title") or "",
-                        "where": "rekordbox" + (f" · {where_label(p)}" if on_disk else " · file not found"),
+                        "where": f"rekordbox · {where}",
                         "duration": t.get("duration"), "bpm": t.get("bpm"), "key": t.get("key"),
                         "rekordbox": True, "playable": on_disk})
             if len(out) >= limit:

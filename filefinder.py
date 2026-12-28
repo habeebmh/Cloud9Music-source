@@ -22,6 +22,9 @@ from libsync.rekordbox_library import dropbox_places, dropbox_roots, recorded_pa
 from libsync.safety import cloud_only
 
 DROPBOX = 2                # djmdContent.ServiceID
+MAYBE_ANOTHER = ("its file was found only by its name, so it could be another song. Relocate the song in rekordbox, then "
+                 "try again")
+UNCLEAR = "more than one file in Dropbox could be this song"
 AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".flac", ".wav", ".aif", ".aiff", ".alac", ".ogg", ".opus", ".mp4"}
 
 
@@ -169,6 +172,26 @@ def own_files(track: dict, roots: tuple) -> list[str]:
         if managed:
             return [managed]
     return list(best)
+
+
+def is_the_song(path: str | None, analyzed: int | None, track: dict, moved: bool | None) -> bool:
+    """Whether the file at `path` is the song `track` records, so its results may go into that song's entry.
+
+    A file found only by name (`moved`) can be another song, so its size has to be exactly the recorded one: when it was
+    analyzed, and now if it is here. `moved` None: nobody noted how it was found, so that holds unless it is at one of the
+    song's own places. A song relocated since then is at its own place too."""
+    if moved is False or not path or path in (track.get("path"), track.get("local_path"), track.get("org_path")):
+        return True
+    own, info = own_files(track, dropbox_roots()), _stat(path)
+    if info and len(own) == 1 and os.path.samefile(own[0], path):
+        return True
+    return bool(track.get("size")) and {analyzed, info.st_size if info else analyzed} == {track["size"]}
+
+
+def maybe_another(t: dict) -> bool:
+    """Whether a library track's file could be another song with the same name (see `is_the_song`)."""
+    info = _stat(t["found_path"]) if t.get("moved") and t.get("found_path") else None
+    return info is not None and info.st_size != t.get("size")
 
 
 MARKS = ("found_path", "moved", "incomplete", "cloud_only", "unclear")
