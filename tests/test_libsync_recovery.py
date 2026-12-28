@@ -1326,6 +1326,39 @@ class PartUndo(RecoveryCase):
         self.assertFinished(engine, ident)
         self.assertPutBack()
 
+    def test_no_order_of_undos_brings_back_the_cue_of_an_undone_sync(self):
+        engine = self.engine()
+        start = self.sync(engine)['id']
+        first, syncs = read_tags(self.songs[0]), []
+        for position in (300, 100, 300):
+            self.rekordbox('update djmdCue set InMsec=? where ContentID=1', position)
+            syncs.append(self.sync(engine)['id'])
+        same = read_tags(self.songs[0])
+        a, b, c = syncs
+        waits = 'A later sync changed this song too.*Undo the later sync first'
+        with self.assertRaisesRegex(SyncError, waits) as caught:
+            engine.restore(a)
+        self.assertEqual([entry['path'] for entry in caught.exception.kept if entry['kind'] == 'song'],
+                         [str(self.songs[0])])
+        self.assertEqual(engine.restore(a, keep_changes=True)['status'], 'partly_restored')
+        self.assertEqual(read_tags(self.songs[0]), same)
+        self.assertEqual([engine.restore(ident)['status'] for ident in (c, b, a)], ['restored'] * 3)
+        self.assertEqual(read_tags(self.songs[0]), first)
+        engine.restore(start)
+        self.assertPutBack()
+
+    def test_a_song_that_already_looks_undone_waits_for_the_later_sync(self):
+        engine = self.engine()
+        self.sync(engine)
+        first, syncs = read_tags(self.songs[0]), []
+        for position in (300, 100):
+            self.rekordbox('update djmdCue set InMsec=? where ContentID=1', position)
+            syncs.append(self.sync(engine)['id'])
+        self.assertEqual(engine.restore(syncs[0], keep_changes=True)['status'], 'partly_restored')
+        for ident in reversed(syncs):
+            self.assertEqual(engine.restore(ident)['status'], 'restored')
+        self.assertEqual(read_tags(self.songs[0]), first)
+
     def test_a_kept_library_is_put_back_after_the_newer_sync_is_undone(self):
         for songs_too in (False, True):
             with self.subTest(songs_too=songs_too):

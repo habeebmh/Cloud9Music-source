@@ -19,7 +19,8 @@ sync can be cut off anywhere, so all that Undo needs is on disk before the first
 - A sync can be undone only until Serato DJ changes its library, so undo before opening it. After that, Undo can still
   put back the songs and leave the library as it is.
 - Undo syncs newest first. If you undo an older one first and keep the newer changes, undoing the newer one brings the
-  older one's cues back, until you undo the older one again.
+  older one's cues back, until you undo the older one again. `_written_later` keeps the older one open until then, also
+  when both syncs wrote the same cues.
 - Songs on external drives are skipped with Serato DJ 4: `libsync/serato_library.py, outside_library_volume`
 - Clearing a field in rekordbox doesn't clear it in Serato. The same goes for a song's last cue.
 - For Analyze & Prep sends made by an older version, Undo compares only the cues. A grid, BPM, key or genre changed
