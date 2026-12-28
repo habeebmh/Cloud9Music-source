@@ -24,6 +24,7 @@ from pathlib import Path
 
 import beatgrid
 import faults
+import filefinder
 import hotcues
 from analysis import AUDIO_EXTS, _exit_with_parent, read_tags, write_tags
 
@@ -141,10 +142,13 @@ class Batches:
                 it["status"] = "cancelled"
                 return
             path = it["path"]
-            if not path or not os.path.isfile(path):
+            if not filefinder.usable(path):
                 it.update(status="missing", error="The file isn't on this Mac or a connected drive.")
                 return
             st = os.stat(path)
+            if filefinder.cut_off(st.st_size, it.get("rb_size")):
+                it.update(status="error", error="The file is cut off (an incomplete copy). Copy it again.")
+                return
             if not it.get("title"):
                 tags = read_tags(path)
                 it.update(title=tags["title"], artist=tags["artist"] or "")

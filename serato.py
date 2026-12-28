@@ -27,6 +27,7 @@ from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 import faults
+import filefinder
 from libsync.engine import UNFINISHED, Engine, Settings, load_json
 from libsync.safety import SyncError, disk_full, plain_error, running_dj_apps
 from libsync.serato_library import default_path
@@ -324,7 +325,7 @@ def send_crate(name: str, songs: list[dict], data_dir: Path) -> dict:
     missing = []
     for s in songs:
         p = s.get("path")
-        if not p or not os.path.isfile(p):
+        if not filefinder.usable(p):
             missing.append(_title(s))
             continue
         root, rel = library_for(p)
@@ -599,7 +600,7 @@ def send_analysis(items: list[dict], data_dir: Path, hot_cues: bool = True) -> d
         for it in items:
             path = it.get("path")
             label = it.get("title") or Path(path or "?").stem
-            if not path or not os.path.isfile(path):
+            if not filefinder.usable(path):
                 why = "the file isn't on this Mac or a connected drive"
             elif Path(path).suffix.lower() not in (".mp3", ".wav", ".aif", ".aiff"):
                 why = "Serato tags for this file type aren't supported yet"

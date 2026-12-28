@@ -18,6 +18,8 @@ from pathlib import Path
 import numpy as np
 from flask import Blueprint, jsonify, request
 
+import filefinder
+
 bp = Blueprint("media", __name__)
 CTX: dict = {}
 AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".flac", ".wav", ".aif", ".aiff", ".alac", ".ogg", ".opus", ".mp4",
@@ -167,7 +169,7 @@ def search(q: str, limit: int = 60) -> dict:
         hay = _key(f"{t.get('artist', '')} {t.get('title', '')}")
         if all(w in hay for w in words):
             p = t.get("found_path") or t.get("path") or ""
-            on_disk = bool(p) and os.path.isfile(p)
+            on_disk = filefinder.usable(p)
             if p in seen:
                 continue
             seen.add(p)

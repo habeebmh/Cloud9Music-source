@@ -30,11 +30,16 @@ def _name_key(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
+def cut_off(have: int, size: int | None) -> bool:
+    """Whether a file is far smaller than the recorded size: an interrupted copy, not the song."""
+    return bool(size) and have < size * 0.5
+
+
 def _tier(have: int, size: int | None) -> int:
     """How well a file's size fits the recorded one: 0 exact … 3 cut off."""
     if not size:
         return 1
-    if have < size * 0.5:
+    if cut_off(have, size):
         return 3
     if have == size:
         return 0
@@ -196,7 +201,7 @@ def relocate(tracks: list[dict], index: FileIndex) -> dict:
         if cloud_only(info):
             t["cloud_only"] = True
             counts["cloud_only"] += 1
-        elif _tier(info.st_size, size) == 3:
+        elif cut_off(info.st_size, size):
             t["incomplete"] = True
             counts["incomplete"] += 1
         else:

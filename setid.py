@@ -36,6 +36,7 @@ from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file
 
 import faults
+import filefinder
 import mediain
 import soundmatch
 import sources
@@ -516,7 +517,7 @@ class HaveIndex:
             if want and want <= cw | set(norm(t.get("title") or "").split()) and (not aw or aw & (a | cw)):
                 tw = set(norm(t.get("title") or "").split())
                 p = t.get("found_path") or t.get("path") or ""
-                on = bool(p) and os.path.isfile(p)
+                on = filefinder.usable(p)
                 if p in seen:
                     continue
                 seen.add(p)
