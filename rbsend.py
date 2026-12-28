@@ -334,14 +334,19 @@ def _file_of(track: dict) -> str | None:
     return own[0] if len(own) == 1 and filefinder.usable(own[0]) else None
 
 
+def _spellings(path: str) -> set[str]:
+    """A path as it is and with its accents stored either way: rekordbox and the disk can differ."""
+    return {path, unicodedata.normalize("NFC", path), unicodedata.normalize("NFD", path)}
+
+
 def _entry(db, it: dict):
     """The collection entry with the item's rekordbox ID, or for its file."""
     from pyrekordbox.masterdb import models
-    c = db.query(models.DjmdContent).filter_by(ID=str(it["rb_id"])).first() if it.get("rb_id") else None
-    for p in {it.get("xml_path"), it.get("path")} - {None}:
-        c = c or db.query(models.DjmdContent).filter_by(FolderPath=p).first()
-    c = c or _dropbox_entry(db, it.get("path"))
-    return None if c is None or c.rb_local_deleted else c
+    here = db.query(models.DjmdContent).filter_by(rb_local_deleted=0)
+    c = here.filter_by(ID=str(it["rb_id"])).first() if it.get("rb_id") else None
+    for p in (it.get("xml_path"), it.get("path")):
+        c = c or (here.filter(models.DjmdContent.FolderPath.in_(_spellings(p))).first() if p else None)
+    return c or _dropbox_entry(db, it.get("path"))
 
 
 def _dropbox_entry(db, path: str | None):
@@ -352,8 +357,8 @@ def _dropbox_entry(db, path: str | None):
         for folder in (root / "rekordbox", root):
             if not real.is_relative_to(folder):
                 continue
-            for c in db.query(models.DjmdContent).filter_by(FolderPath=f"/{real.relative_to(folder)}",
-                                                            ServiceID=filefinder.DROPBOX, rb_local_deleted=0):
+            for c in (db.query(models.DjmdContent).filter_by(ServiceID=filefinder.DROPBOX, rb_local_deleted=0)
+                      .filter(models.DjmdContent.FolderPath.in_(_spellings(f"/{real.relative_to(folder)}")))):
                 own = filefinder.own_files(_track_of(c), roots)
                 if len(own) == 1 and os.path.samefile(own[0], real):
                     return c

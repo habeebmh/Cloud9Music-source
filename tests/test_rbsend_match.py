@@ -107,6 +107,21 @@ class FindSong(unittest.TestCase):
         self.assertEqual(rbsend._entry(db, {"path": path, "xml_path": path}).ID, "7")
         self.assertIsNone(rbsend._entry(db, {"path": self.mine}))
 
+    def test_an_accent_stored_the_other_way_is_the_same_path(self):
+        path = self.in_dropbox("cafe\u0301.mp3")
+        plain = str(shutil.copy2(self.mine, self.dir.resolve() / "e\u0301.mp3"))
+        db = self.library({"ID": "7", "FolderPath": "/contents/caf\u00e9.mp3", "FileSize": 1, "ServiceID": 2},
+                          {"ID": "8", "FolderPath": plain.replace("e\u0301", "\u00e9"), "FileSize": 1, "ServiceID": 0})
+        self.assertEqual(rbsend._entry(db, {"path": path}).ID, "7")
+        self.assertEqual(rbsend._entry(db, {"path": plain}).ID, "8")
+
+    def test_a_deleted_entry_does_not_hide_the_one_for_the_same_file(self):
+        path = self.in_dropbox("song.mp3")
+        db = self.library({"ID": "6", "FolderPath": path, "FileSize": 1, "ServiceID": 0, "rb_local_deleted": 1},
+                          {"ID": "7", "FolderPath": "/contents/song.mp3", "FileSize": 1, "ServiceID": 2})
+        for item in ({"path": path}, {"path": path, "xml_path": path}, {"path": path, "rb_id": "6"}):
+            self.assertEqual(rbsend._entry(db, item).ID, "7")
+
     def test_a_file_that_another_copy_stands_in_front_of_is_not_that_entry(self):
         path = self.in_dropbox("song.mp3")
         front = self.dir.resolve() / "Dropbox/contents/song.mp3"
