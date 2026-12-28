@@ -46,7 +46,7 @@ class Routes(SyncCase):
         self.web = app.app.test_client()
         self.eng = self.engine()
         patcher = mock.patch.dict(synctab.CTX, {
-            "engine": self.eng, "job": None, "last": None, "past": ({}, []), "picked": set(),
+            "engine": self.eng, "job": None, "ended": {}, "past": ({}, []), "picked": set(),
             "exports": self.tmp / "exports",
             "rekordbox_db": lambda: str(self.master)})
         patcher.start()
@@ -266,18 +266,25 @@ class Asked(Routes):
             self.assertEqual(self.result(review), report)
             self.assertIn("tree", self.result(read))
 
-    def test_a_finished_sync_stays_until_the_next_job_ends(self):
+    def test_a_finished_sync_stays_until_the_next_sync_ends(self):
         ident = self.result(self.finish(self.post("preview", REVIEW)))["id"]
         sync = self.finish(self.post("apply", {"id": ident, "tags": True}))
+        newer = self.result(self.finish(self.post("preview", REVIEW)))["id"]
         release = self.hold("preview", {"status": "cancelled"})
         self.post("preview", REVIEW)
         self.started.wait(5)
         state = self.look()
-        self.assertEqual((state["job"]["status"], state["last"]), ("running", sync))
+        self.assertEqual((state["job"]["status"], state["last"]["kind"], state["ended"][0]),
+                         ("running", "preview", sync))
         self.assertEqual(self.result(sync)["status"], "complete")
         release.set()
         self.finish()
-        self.assertEqual(self.look()["last"]["status"], "cancelled")
+        state = self.look()
+        self.assertEqual(state["last"]["status"], "cancelled")
+        self.assertEqual(state["ended"], [sync, state["last"]])
+        self.assertEqual(self.result(sync)["status"], "complete")
+        newer = self.finish(self.post("apply", {"id": newer, "tags": True}))
+        self.assertEqual([job["id"] for job in self.look()["ended"] if job["kind"] == "apply"], [newer["id"]])
         self.refused(self.web.get(f"/api/sync/result?id={sync['id']}"), 404)
 
 

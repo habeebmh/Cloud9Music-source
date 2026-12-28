@@ -16,6 +16,7 @@ In `synctab.py`:
 
 - `init` makes the engine and the worker. `app.py` calls it when the app starts.
 - `_start` takes one job at a time. `_run` turns its errors into words.
+- `_ended` has the last finished job of each kind, so a page still finds its sync after another page's check.
 - Routes: `api_state`, `api_result`, `api_choose_file`, `api_catalog`, `api_preview`, `api_apply`, `api_undo`,
   `api_export`, `api_stop`. Stop needs the running job's id, so it can't end another page's job.
 - `_source` takes a file only if it came from the picker, never a path the page makes up.

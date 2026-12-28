@@ -2,8 +2,8 @@
 
 The work itself is libsync/engine.py. This file gives it routes, one worker thread and one job at a time. The page
 polls /api/sync/state, which only looks at what is in memory or in small files, so it answers at once while a job runs.
-A finished job's playlists or report are fetched from /api/sync/result. The last job that wasn't only a read of the
-playlists is kept beside them, because every page that opens starts such a read.
+A finished job's playlists or report are fetched from /api/sync/result. The last job of each kind is kept beside them,
+except reads of the playlists: a page may look only after another page's job has ended too.
 """
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ def init(app, *, data_dir: Path, rekordbox_db, app_version: str, exports: Path, 
     Undo runs now: they use an engine of their own, with the same records."""
     engine = Engine(data_dir / "sync", app_version, song_written=_song_written)
     CTX.update(engine=engine, rekordbox_db=rekordbox_db, exports=exports, sending=sending,
-               lock=threading.Lock(), q=queue.Queue(), job=None, last=None, picked=set(), past=({}, []), untold=[])
+               lock=threading.Lock(), q=queue.Queue(), job=None, ended={}, picked=set(), past=({}, []), untold=[])
     try:
         _tell_cut_off(engine)
     except Exception as e:  # noqa: BLE001 - the app must start
@@ -102,7 +102,8 @@ def _worker() -> None:
         with CTX["lock"]:
             job.update(end)
             if job["kind"] != "catalog":
-                CTX["last"] = job
+                CTX["ended"].pop(job["kind"], None)
+                CTX["ended"][job["kind"]] = job
         job["done"].set()
 
 
@@ -148,6 +149,12 @@ def _job_view(job: dict | None) -> dict | None:
     if v["status"] == "running":
         v["message"] = _progress(job, v["message"])
     return v
+
+
+def _ended() -> list[dict]:
+    """The last finished job of each kind, oldest first."""
+    with CTX["lock"]:
+        return list(CTX["ended"].values())
 
 
 def _past() -> list[dict]:
@@ -344,7 +351,7 @@ def _begin(*args, **asked) -> dict:
 def api_state():
     job = CTX["job"]
     view = _job_view(job)
-    last = _job_view(CTX["last"])        # before the records, so that a sync that is done here is in them
+    ended = [_job_view(j) for j in _ended()]    # before the records, so that a sync that is done here is in them
     sending = CTX["sending"]()
     past = _past()
     sending = CTX["sending"]() or sending       # one can start or end while the records are read
@@ -356,14 +363,14 @@ def api_state():
     except SyncError:                    # the engine checks again, and refuses, before it writes
         apps = []
     return jsonify(serato4=default_path().is_file(), rekordbox=bool(CTX["rekordbox_db"]()), running=apps, job=view,
-                   last=last, sending=sending, history=history[:20],
+                   last=ended[-1] if ended else None, ended=ended, sending=sending, history=history[:20],
                    recovery=[e for e in history if e["status"] in UNFINISHED])
 
 
 @bp.get("/api/sync/result")
 def api_result():
     ident = request.args.get("id")
-    job = next((j for j in (CTX["job"], CTX["last"]) if j and j["id"] == ident), None)
+    job = next((j for j in (CTX["job"], *_ended()) if j and j["id"] == ident), None)
     if not job:
         return jsonify(error=NO_REVIEW), 404
     if job["status"] != "done":

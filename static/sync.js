@@ -252,7 +252,7 @@ window.C9Sync = (() => {
     if (!running()) P.stopping = false;
     if (first) takeUp(running()?.kind !== "catalog" && running() || st.last);
     P.owed = false;
-    for (const j of [st.job, st.last]) {
+    for (const j of [...st.ended, st.job]) {
       if (!j || j.status === "running" || P.seen.has(j.id)) continue;
       P.seen.add(j.id);
       if (!isOurs(j)) continue;
