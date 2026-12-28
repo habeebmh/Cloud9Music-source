@@ -537,5 +537,5 @@ def export_set(name: str, tracks: list[dict], folder: Path) -> dict:
         m3u.append(f"#EXTINF:{int(t.get('duration') or 0)},{label}")
         m3u.append(t["path"])
     m3u_path.write_text("\n".join(m3u) + "\n", encoding="utf-8")
-    missing = sum(1 for t in usable if t.get("incomplete") or not os.path.exists(t["path"]))
+    missing = sum(1 for t in usable if t.get("incomplete") or not filefinder.usable(t["path"]))
     return {"xml": str(xml_path), "m3u": str(m3u_path), "tracks": len(usable), "missing": missing}

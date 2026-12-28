@@ -2,6 +2,7 @@
 A song that rekordbox's database keeps in Dropbox is found in Dropbox.
 Run: .venv/bin/python -m unittest tests.test_rekordbox_paths
 """
+import os
 import sys
 import tempfile
 import unittest
@@ -95,6 +96,28 @@ class XmlLibrary(unittest.TestCase):
                 filefinder.relocate(lib.tracks, index)
             self.assertEqual((lib.tracks[0].get("found_path"), lib.tracks[0].get("moved")), (str(own), moved))
             (tmp / "Dropbox/rekordbox/contents/edit.mp3").unlink(missing_ok=True)
+
+
+class Export(unittest.TestCase):
+    def test_a_song_only_in_the_cloud_or_gone_counts_as_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            tracks = []
+            for name in ("here", "cloud", "gone"):
+                path = tmp / f"{name}.mp3"
+                path.write_bytes(b"x" * 1000)
+                tracks.append({"title": name, "path": str(path), "size": 1000})
+            os.remove(tmp / "gone.mp3")
+            inode = (tmp / "cloud.mp3").stat().st_ino
+            with mock.patch("filefinder.cloud_only", lambda info: info.st_ino == inode):
+                self.assertEqual(rekordbox.export_set("Set", tracks, tmp / "out")["missing"], 2)
+
+    def test_a_folder_with_the_songs_name_does_not_count_as_the_song(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            (tmp / "song.mp3").mkdir()
+            track = {"title": "song", "path": str(tmp / "song.mp3"), "size": 1000}
+            self.assertEqual(rekordbox.export_set("Set", [track], tmp / "out")["missing"], 1)
 
 
 if __name__ == "__main__":
