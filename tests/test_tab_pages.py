@@ -224,6 +224,20 @@ await rest();
 const box = $("#s-out"), head = box.parentNode.children;
 """
 
+SEARCH = r"""
+$("#tab-stems").hidden = false;
+const mountAt = $("[data-intake=stems]"), intake = window.C9Media.mount(mountAt, { tab: "stems" });
+const q = mountAt.querySelector(".in-search input"), list = mountAt.querySelector("[role=listbox]"), status = mountAt.querySelector(".in-status");
+const R = { results: [{ path: "/m/a", artist: "X", title: "Tide", where: "this Mac", playable: true },
+                      { path: null, artist: "Y", title: "Pool", where: "rekordbox · file not found", playable: false },
+                      { path: "/m/c", title: "Rip", where: "SSD", playable: true }], indexing: false };
+answers["/api/media/search"] = () => R;
+const type = async (text) => { q.focus(); q.value = text; q.fire("input"); await tick(); };
+const active = () => { const id = q.getAttribute("aria-activedescendant"); return id ? $("#" + id) : null; };
+const name = () => active() ? words(active().querySelector(".nm")) : null;
+const files = () => intake.files().map((f) => f.path);
+"""
+
 
 class Body(HTMLParser):
     """The page's <body>, as plain data for the stand-in page."""
@@ -368,6 +382,56 @@ class AnalyzeFocus(unittest.TestCase):
         o = self.see('B.items.push(track(3, "missing")); await tick(); const d = $(".an-missing"); d.open = true; await tick();'
                      'out.open = $(".an-missing") === d && d.open;')
         self.assertTrue(o["open"])
+
+
+@unittest.skipUnless(NODE, "needs node to run the page's scripts")
+class SearchByKeyboard(unittest.TestCase):
+    def see(self, scenario):
+        return run(["media.js"], SEARCH + scenario)
+
+    def test_the_field_and_the_list_are_a_combobox(self):
+        o = self.see('out.role = q.getAttribute("role"); out.list = $("#" + q.getAttribute("aria-controls")) === list;'
+                     'out.shut = q.getAttribute("aria-expanded"); await type("t"); out.open = q.getAttribute("aria-expanded");'
+                     'out.kinds = list.children.map((x) => x.getAttribute("role")); out.first = active();')
+        self.assertEqual(o, {"role": "combobox", "list": True, "shut": "false", "open": "true", "kinds": ["option"] * 3, "first": None})
+
+    def test_down_then_return_adds_the_song_and_says_so(self):
+        o = self.see('await type("t"); out.moved = key("ArrowDown").defaultPrevented; out.name = name();'
+                     'out.selected = active().getAttribute("aria-selected"); out.seen = active().shown;'
+                     'out.taken = key("Enter").defaultPrevented; out.files = files(); out.said = status.textContent;'
+                     'out.stays = document.activeElement === q && q.getAttribute("aria-expanded");')
+        self.assertEqual(o, {"moved": True, "name": "X - Tide", "selected": "true", "seen": True, "taken": True,
+                             "files": ["/m/a"], "said": "Added “X - Tide”.", "stays": "true"})
+
+    def test_a_song_that_can_not_be_played_is_read_as_unavailable_and_not_added(self):
+        o = self.see('await type("t"); key("ArrowDown"); key("ArrowDown"); out.off = active().getAttribute("aria-disabled");'
+                     'key("Enter"); out.files = files(); out.said = status.textContent;')
+        self.assertEqual(o, {"off": "true", "files": [], "said": "“Y - Pool” can't be added: its file isn't on this Mac or a connected drive."})
+
+    def test_the_arrows_go_round_and_return_alone_adds_nothing(self):
+        o = self.see('await type("t"); key("Enter"); out.none = files(); key("ArrowUp"); out.last = name();'
+                     'key("ArrowDown"); out.first = name(); out.one = list.querySelectorAll("[aria-selected=true]").length;')
+        self.assertEqual(o, {"none": [], "last": "Rip", "first": "X - Tide", "one": 1})
+
+    def test_escape_closes_the_list_first_and_down_opens_it_again(self):
+        o = self.see('await type("t"); key("ArrowDown"); out.first = key("Escape").defaultPrevented; out.hidden = list.hidden;'
+                     'out.shut = q.getAttribute("aria-expanded"); out.active = active(); out.text = q.value;'
+                     'out.second = key("Escape").defaultPrevented; key("ArrowDown"); out.again = q.getAttribute("aria-expanded");')
+        self.assertEqual(o, {"first": True, "hidden": True, "shut": "false", "active": None, "text": "t", "second": False, "again": "true"})
+
+    def test_letters_being_composed_and_shortcuts_are_left_alone(self):
+        o = self.see('await type("t"); key("ArrowDown"); key("Enter", { isComposing: true }); key("ArrowDown", { metaKey: true });'
+                     'out.name = name(); out.files = files();')
+        self.assertEqual(o, {"name": "X - Tide", "files": []})
+
+    def test_no_match_is_read_out_and_opens_nothing(self):
+        o = self.see('R.results = []; await type("zz"); out.said = status.textContent; out.open = q.getAttribute("aria-expanded");'
+                     'out.rows = list.children.length;')
+        self.assertEqual(o, {"said": "Nothing matches “zz”.", "open": "false", "rows": 0})
+
+    def test_a_click_still_adds_a_song(self):
+        o = self.see('await type("t"); list.children[2].click(); list.children[1].click(); out.files = files();')
+        self.assertEqual(o["files"], ["/m/c"])
 
 
 if __name__ == "__main__":
