@@ -231,7 +231,10 @@ def disk_full(error):
 
 
 def plain_error(error, path):
-    """Name the disk when it is full, or the file that can't be opened. mutagen wraps the system's error."""
+    """Name the disk when it is full, or the file that can't be opened. mutagen wraps the system's error.
+
+    path is where the work was, for an error that names no file.
+    """
     if isinstance(error, SyncError):
         return error
     cause = error
@@ -243,7 +246,10 @@ def plain_error(error, path):
             return SyncError(f"Cloud9Music isn't allowed to open {error.filename or path}. In Finder, check Sharing & "
                              'Permissions for it and its folder, then try again.')
         return error
-    mount = next(folder for folder in (Path(path), *Path(path).parents) if os.path.ismount(folder))
+    file = getattr(cause, 'filename2', None) or getattr(cause, 'filename', None)
+    named = Path(os.fsdecode(file)) if isinstance(file, (str, bytes)) else Path()
+    full = named if named.is_absolute() else Path(path)
+    mount = next(folder for folder in (full, *full.parents) if os.path.ismount(folder))
     disk = "This Mac's disk" if mount in (Path('/'), Path('/System/Volumes/Data')) else f'The disk “{mount.name}”'
     return SyncError(f'{disk} is full. Free some space on it, then try again.')
 

@@ -214,6 +214,15 @@ class FullDisks(Temp):
             self.assertEqual(str(safety.plain_error(full, '/Volumes/GIG/Music/song.wav')),
                              'The disk “GIG” is full. Free some space on it, then try again.')
 
+    def test_the_file_that_did_not_fit_names_the_disk(self):
+        with mock.patch.object(safety.os.path, 'ismount', lambda path: str(path) in ('/', '/Volumes/GIG')):
+            for error, disk in ((OSError(28, 'full', '/Volumes/GIG/a'), 'The disk “GIG”'),
+                                (OSError(28, 'full', '/Volumes/GIG/a', None, '/tmp/b'), "This Mac's disk"),
+                                (OSError(28, 'full', b'/Volumes/GIG/a'), 'The disk “GIG”'),
+                                (OSError(28, 'full', 'a'), "This Mac's disk")):
+                with self.subTest(error):
+                    self.assertTrue(str(safety.plain_error(error, '/data')).startswith(disk + ' is full.'))
+
     def test_other_errors_stay_as_they_are(self):
         for error in (OSError(5, 'failed'), safety.SyncError('no'), ValueError()):
             self.assertIs(safety.plain_error(error, self.tmp), error)
