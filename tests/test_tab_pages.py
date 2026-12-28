@@ -187,6 +187,31 @@ const where = () => document.activeElement === document.body ? "page" : document
 const out = {};
 """
 
+DOWNLOADS = r"""
+const song = (id, title, status, more = {}) => ({ id, title, url: "https://example.com/" + id, status, progress: 30, ...more });
+const D = { tracks: [song("t1", "One", "downloading"), song("t2", "Two", "queued"), song("t3", "Three", "queued")] };
+answers["/api/status"] = () => ({ jobs: [{ id: "j1", title: "Crate", kind: "playlist", status: "downloading", format: "mp3",
+  url: "https://example.com/p", tracks: D.tracks }], folder: "~", version: "1", limits: [] });
+const change = async (id, more) => { Object.assign(D.tracks.find((t) => t.id === id), more); await tick(); };
+await rest();
+await tick();
+"""
+
+ANALYZE = r"""
+const track = (i, status) => ({ i, title: "Song " + i, artist: "A", status });
+const B = { status: "running", items: [track(0, "done"), track(1, "done"), track(2, "analyzing")] };
+const batch = (id) => ({ id, name: "Crate " + id, source: { label: "x" }, status: B.status, total: 3, options: {},
+  counts: { done: B.items.filter((t) => t.status === "done").length } });
+let batches = ["b1"];
+answers["/api/grid/batches"] = () => ({ batches: batches.map(batch), busy: true });
+answers["/api/grid/batch/b1"] = () => ({ ...batch("b1"), items: B.items });
+answers["/api/grid/sources"] = { folders: [], playlists: [], library: {}, serato: [], bpm_ranges: ["70-180"],
+  options: { min_bpm: 70, max_bpm: 180 } };
+$("#tab-analyze").hidden = false;
+document.fire("c9:tab", { detail: "analyze" });
+await rest();
+"""
+
 PLAYLISTS = r"""
 const track = (uid) => ({ uid, title: uid, artist: "A", bpm: 124, camelot: "8A", key: "Am", energy: 5, duration: 200, on_disk: true,
   source: "library", genre: "House", transition: "8A → 9A ✓", why: ["In your playlist Warm-up"] });
@@ -258,6 +283,91 @@ class SetExport(unittest.TestCase):
         o = self.see('answers["/api/serato/crate"] = new Error("Quit Serato DJ first."); $("#s-serato").click(); await rest();'
                      'out.said = words(box);')
         self.assertEqual(o["said"], "Quit Serato DJ first.")
+
+
+@unittest.skipUnless(NODE, "needs node to run the page's scripts")
+class DownloadFocus(unittest.TestCase):
+    def see(self, scenario):
+        return run(["downloader.js"], DOWNLOADS + scenario)
+
+    def test_focus_stays_on_the_same_button_while_songs_download(self):
+        o = self.see('const b = $("[data-cancel-track=t2]"); b.focus(); await change("t1", { progress: 60 });'
+                     'out.same = document.activeElement === b; out.bar = $$(".bar i")[0].getAttribute("style");'
+                     'await change("t1", { status: "done", file: "/x/1.mp3" }); out.still = document.activeElement === b;'
+                     'out.shown = !!$("[data-reveal]");')
+        self.assertEqual(o, {"same": True, "bar": "width:60%", "still": True, "shown": True})
+
+    def test_a_button_that_goes_leaves_you_on_its_song(self):
+        o = self.see('$("[data-cancel-track=t1]").focus(); await change("t1", { status: "converting" }); out.at = where();'
+                     'await change("t1", { status: "done", file: "/x/1.mp3" }); out.later = where();')
+        self.assertEqual(o, {"at": "t1", "later": "t1"})
+
+    def test_pressing_cancel_keeps_the_focus_and_asks_once(self):
+        o = self.see('const b = $("[data-cancel-track=t2]"); b.focus(); b.click(); b.click(); out.at = document.activeElement === b;'
+                     'out.asked = calls.filter((c) => c[0] === "/api/cancel-track/t2").length;'
+                     'await change("t2", { status: "cancelled" }); out.later = where();')
+        self.assertEqual(o, {"at": True, "asked": 1, "later": "t2"})
+
+    def test_a_song_that_leaves_the_list_hands_over_to_its_neighbour(self):
+        o = self.see('$("[data-cancel-track=t2]").focus(); await change("t2", { status: "error", error: "Gone" }); out.next = where();'
+                     '$("[data-cancel-track=t3]").focus(); await change("t3", { status: "error", error: "Gone" }); out.before = where();'
+                     '$("[data-retry=t3]").focus(); await change("t3", { status: "queued" }); out.missed = where();'
+                     '$("[data-retry=t2]").focus(); await change("t2", { status: "queued" }); out.empty = document.activeElement.id;')
+        self.assertEqual(o, {"next": "t3", "before": "t1", "missed": "t2", "empty": "missed"})
+
+    def test_retry_all_hands_over_when_it_goes(self):
+        o = self.see('await change("t2", { status: "error", error: "Gone" }); $("#retry-all").focus();'
+                     'await change("t2", { status: "queued" }); out.at = document.activeElement.id;')
+        self.assertEqual(o["at"], "missed")
+
+    def test_selected_text_and_open_lists_are_left_alone(self):
+        o = self.see('await change("t3", { status: "locked", error: "Locked", sources: { sources: [] } });'
+                     'const title = $(".miss .m-title").firstChild, menu = $(".miss details"); menu.open = true;'
+                     'await change("t1", { progress: 80 }); out.text = $(".miss .m-title").firstChild === title;'
+                     'out.menu = $(".miss details") === menu && menu.open;')
+        self.assertEqual(o, {"text": True, "menu": True})
+
+    def test_a_note_that_appears_above_does_not_disturb_the_buttons_below(self):
+        o = self.see('await change("t1", { status: "done", file: "/x/1.mp3", via: { url: "https://a.b/c", label: "Y" } });'
+                     'const a = $(".t-via a"); a.focus(); await change("t1", { note: "Took another source" });'
+                     'out.same = document.activeElement === a; out.note = !!$(".t-note");')
+        self.assertEqual(o, {"same": True, "note": True})
+
+    def test_focus_elsewhere_is_never_taken(self):
+        o = self.see('$("#urls").focus(); await change("t2", { status: "error", error: "Gone" }); out.at = document.activeElement.id;')
+        self.assertEqual(o["at"], "urls")
+
+
+@unittest.skipUnless(NODE, "needs node to run the page's scripts")
+class AnalyzeFocus(unittest.TestCase):
+    def see(self, scenario):
+        return run(["downloader.js", "analyze.js"], ANALYZE + scenario)
+
+    def test_focus_stays_on_the_same_button_while_songs_are_analyzed(self):
+        o = self.see('const b = $$(".an-play")[1]; b.focus(); B.items[2].status = "done"; await tick();'
+                     'out.same = document.activeElement === b; out.plays = $$(".an-play").length;')
+        self.assertEqual(o, {"same": True, "plays": 3})
+
+    def test_cancel_never_turns_into_remove_under_your_finger(self):
+        o = self.see('$("[data-act=cancel]").focus(); B.status = "done"; await tick(); out.at = where();'
+                     'out.remove = !!$("[data-act=remove]");')
+        self.assertEqual(o, {"at": "b1", "remove": True})
+
+    def test_a_button_at_work_keeps_the_focus(self):
+        o = self.see('B.status = "done"; await tick(); const b = $("[data-act=export]"); b.focus(); b.click(); out.busy = where();'
+                     'await rest(); out.after = document.activeElement === b; out.off = b.hasAttribute("aria-disabled");')
+        self.assertEqual(o, {"busy": "Export as XML", "after": True, "off": False})
+
+    def test_a_removed_batch_hands_over_to_the_next(self):
+        o = self.see('batches = ["b1", "b2"]; B.status = "done"; await tick(); $("[data-batch=b1] [data-act=remove]").focus();'
+                     'batches = ["b2"]; await tick(); out.next = where(); $("[data-batch=b2] [data-act=toggle]").focus();'
+                     'batches = []; await tick(); out.none = document.activeElement.id;')
+        self.assertEqual(o, {"next": "b2", "none": "an-batches"})
+
+    def test_an_opened_list_of_missing_songs_stays_open(self):
+        o = self.see('B.items.push(track(3, "missing")); await tick(); const d = $(".an-missing"); d.open = true; await tick();'
+                     'out.open = $(".an-missing") === d && d.open;')
+        self.assertTrue(o["open"])
 
 
 if __name__ == "__main__":
