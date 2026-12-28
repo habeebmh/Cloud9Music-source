@@ -1,8 +1,8 @@
 """Finds where music files are: at the library's recorded location, in Dropbox included, or where they moved to.
 
 rekordbox's Dropbox service records a path inside the Dropbox folder, with a leading slash ("/contents/a.mp3"), so
-those songs are looked up there first (`dropbox_files`). For files that are at neither place, it builds an index of
-audio files on this Mac and any connected drives:
+those songs are looked up there first (`own_files`, with the Sync tab's list of places). For files that are at neither
+place, it builds an index of audio files on this Mac and any connected drives:
 1. Spotlight (mdfind) - fast, covers everything Spotlight has indexed.
 2. A direct walk of connected drives Spotlight returned nothing for (e.g. drives it doesn't index).
 Missing tracks are matched by file name (accents compared the same however the drive stores them).
@@ -16,9 +16,9 @@ import subprocess
 import threading
 import time
 import unicodedata
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
-from libsync.rekordbox_library import dropbox_roots
+from libsync.rekordbox_library import dropbox_places, dropbox_roots, recorded_paths, rekordbox_copy
 from libsync.safety import cloud_only
 
 DROPBOX = 2                # djmdContent.ServiceID
@@ -143,69 +143,78 @@ def usable(path: str | None) -> bool:
     return info is not None and not cloud_only(info)
 
 
-def dropbox_files(path: str, size: int | None, roots: tuple) -> list[str]:
-    """The files that fit a Dropbox song's recorded path best. More than one: they can't be told apart.
+def own_files(track: dict, roots: tuple) -> list[str]:
+    """The files that fit best at the places the library records for a song. More than one: they can't be told apart.
 
-    rekordbox keeps some songs under a "rekordbox" folder in Dropbox and leaves that folder out of the path.
-    Nothing is opened, so the size decides, then a copy that is downloaded, then rekordbox's own folder."""
-    relative = PurePosixPath(path.lstrip("/"))
-    if not relative.parts or ".." in relative.parts:
-        return []
-    fits: dict[tuple, list[tuple]] = {}
-    for root in roots:
-        for folder in (root, root / "rekordbox"):
-            info = _stat(str(folder / relative))
-            if info:
-                fits.setdefault((_tier(info.st_size, size), cloud_only(info)), []).append(
-                    (str(folder / relative), root, info.st_size))
+    The places are the Sync tab's (`recorded_paths`, then `dropbox_places`). A track without a `service` (an XML
+    library doesn't say) is looked for in Dropbox too. Nothing is opened, so in Dropbox the size decides, then a copy
+    that is downloaded, then rekordbox's own folder."""
+    row = {"rb_LocalFolderPath": track.get("local_path"), "FolderPath": track.get("path"),
+           "OrgFolderPath": track.get("org_path"), "ServiceID": track.get("service", DROPBOX)}
+    for p in recorded_paths(row):
+        if p.startswith("/") and _stat(p):
+            return [p]
+    fits: dict[tuple, dict] = {}
+    for root, relative in dropbox_places(row, roots):
+        file = root / relative
+        info = _stat(str(file))
+        if info and file.resolve().is_relative_to(root):
+            fit = (_tier(info.st_size, track.get("size")), cloud_only(info))
+            fits.setdefault(fit, {})[str(file)] = (root, relative, info.st_size)
     if not fits:
         return []
     best = fits[min(fits)]
-    if len({(root, have) for _, root, have in best}) == 1:
-        best = best[-1:]
-    return [found for found, *_ in best]
+    if len(best) > 1 and len({(root, have) for root, _, have in best.values()}) == 1:
+        managed = rekordbox_copy({file: relative for file, (_, relative, _) in best.items()})
+        if managed:
+            return [managed]
+    return list(best)
+
+
+MARKS = ("found_path", "moved", "incomplete", "cloud_only", "unclear")
 
 
 def relocate(tracks: list[dict], index: FileIndex) -> dict:
-    """Mark each track on_disk / found_path / moved / incomplete / cloud_only. Returns counts.
+    """Mark each track on_disk / found_path / moved / incomplete / cloud_only / unclear. Returns counts.
 
     `found_path` is set when the file isn't at `path` as written; `moved` when only the search by name found it.
+    `unclear`: more than one file in Dropbox could be the song, so none is used.
     `to_find` counts the songs that need that search, so an index is only worth building when it isn't 0.
 
     A file far smaller than the size rekordbox recorded is a cut-off copy (e.g. an interrupted
     transfer): it's flagged and not treated as usable. That holds at the song's own place too, and no other
     file is looked for: rekordbox plays the one at that place, so cues for a namesake would go to the wrong song.
     """
-    roots = dropbox_roots() if any(t.get("service") == DROPBOX for t in tracks) else ()
-    counts = dict.fromkeys(("on_disk", "relocated", "incomplete", "cloud_only", "to_find"), 0)
+    roots = dropbox_roots()
+    counts = dict.fromkeys(("on_disk", "relocated", "incomplete", "cloud_only", "unclear", "to_find"), 0)
     for t in tracks:
-        for k in ("found_path", "moved", "incomplete", "cloud_only"):
-            t.pop(k, None)
-        t["on_disk"] = False
-        p, size = t.get("path"), t.get("size")
-        if not p or not p.startswith("/"):        # streaming entries (e.g. Apple Music), not files
-            continue
-        info = _stat(p)
-        if info is None:
-            own = dropbox_files(p, size, roots) if t.get("service") == DROPBOX else []
-            if len(own) > 1:
-                continue
-            new = own[0] if own else index.locate(p, size)
-            counts["to_find"] += not own
-            info = _stat(new) if new else None
-            if info is None:
-                continue
-            t["found_path"] = new
-            if not own:
-                t["moved"] = True
-        if cloud_only(info):
-            t["cloud_only"] = True
-            counts["cloud_only"] += 1
-        elif cut_off(info.st_size, size):
-            t["incomplete"] = True
-            counts["incomplete"] += 1
-        else:
-            t["on_disk"] = True
-            counts["on_disk"] += 1
-            counts["relocated"] += bool(t.get("moved"))
+        marks = _place(t, index, roots)
+        counts["to_find"] += marks.pop("to_find", False)
+        t.update({"on_disk": False} | marks)
+        for k in MARKS:
+            if k not in marks:
+                t.pop(k, None)
+        for k in ("on_disk", "incomplete", "cloud_only", "unclear"):
+            counts[k] += bool(marks.get(k))
+        counts["relocated"] += bool(t["on_disk"] and t.get("moved"))
     return counts
+
+
+def _place(t: dict, index: FileIndex, roots: tuple) -> dict:
+    p, size = t.get("path"), t.get("size")
+    if not p or not p.startswith("/"):            # streaming entries (e.g. Apple Music), not files
+        return {}
+    own = own_files(t, roots)
+    if len(own) > 1:
+        return {"unclear": True}
+    marks: dict = {} if own else {"to_find": True}
+    file = own[0] if own else index.locate(p, size)
+    info = _stat(file) if file else None
+    if info is None:
+        return marks
+    if file != p:
+        marks["found_path"] = file
+    if not own:
+        marks["moved"] = True
+    state = "cloud_only" if cloud_only(info) else "incomplete" if cut_off(info.st_size, size) else "on_disk"
+    return marks | {state: True}

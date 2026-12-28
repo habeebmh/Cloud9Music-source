@@ -321,9 +321,12 @@ class LiveLibrary:
         con = sqlcipher.connect(str(copy))
         try:
             con.execute(f"PRAGMA key='{rbdb.deobfuscate(rbdb.BLOB)}'")
-            rows = con.execute("""
+            columns = {r[1] for r in con.execute("PRAGMA table_info(djmdContent)")}      # not in every version
+            local, org = (f"c.{n}" if n in columns else "NULL" for n in ("rb_LocalFolderPath", "OrgFolderPath"))
+            rows = con.execute(f"""
                 SELECT c.ID, c.Title, a.Name, g.Name, k.ScaleName, l.Name, c.BPM, c.Length, c.FolderPath,
-                       c.FileSize, c.Rating, c.DJPlayCount, c.created_at, c.Commnt, c.ReleaseYear, c.ServiceID
+                       c.FileSize, c.Rating, c.DJPlayCount, c.created_at, c.Commnt, c.ReleaseYear, c.ServiceID,
+                       {local}, {org}
                 FROM djmdContent c
                 LEFT JOIN djmdArtist a ON a.ID = c.ArtistID LEFT JOIN djmdGenre g ON g.ID = c.GenreID
                 LEFT JOIN djmdKey k ON k.ID = c.KeyID LEFT JOIN djmdLabel l ON l.ID = c.LabelID
@@ -350,7 +353,7 @@ class LiveLibrary:
 
         tracks, by_id = [], {}
         for (cid, title, artist, genre, key, label, bpm, length, fpath, size, rating, plays, added,
-             comment, year, service) in rows:
+             comment, year, service, local_path, org_path) in rows:
             if not fpath or not fpath.startswith("/") or "/rekordbox/Sampler/" in fpath or (length or 0) < 30:
                 continue                      # skip sampler one-shots and streaming / non-file entries
             bpm = (bpm or 0) / 100 or None
@@ -359,6 +362,7 @@ class LiveLibrary:
                 "genre": display_genre(genre) if norm_genre(genre) else None,
                 "bpm": round(bpm, 1) if bpm else None, **_key_fields(key),
                 "duration": float(length or 0) or None, "path": fpath, "size": size, "service": service,
+                "local_path": local_path, "org_path": org_path,
                 "added": added, "rating": int(rating or 0), "comments": comment or "", "label": label or "",
                 "year": str(year or ""), "playcount": int(plays or 0), "source": "rekordbox",
             }

@@ -61,6 +61,41 @@ class DropboxSongs(unittest.TestCase):
         self.assertEqual((there["on_disk"], there.get("found_path")), (True, str(song)))
         self.assertEqual((other["on_disk"], other.get("found_path")), (False, None))
 
+    def test_the_local_path_is_read_from_the_library(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        tmp = Path(folder.name).resolve()
+        song = tmp / "edit.mp3"
+        song.write_bytes(b"x" * 1000)
+        make_master(tmp / "master.db", {"ID": "1", "Title": "Edit", "FolderPath": "/contents/edit.mp3", "FileSize": 1000,
+                                        "Length": 200, "ServiceID": 2, "rb_LocalFolderPath": str(song)})
+        lib = rekordbox.LiveLibrary(tmp / "copy")
+        lib.load(str(tmp / "master.db"))
+        with mock.patch("pathlib.Path.home", return_value=tmp):
+            filefinder.relocate(lib.tracks, filefinder.FileIndex())
+        self.assertEqual(lib.by_id["1"].get("found_path"), str(song))
+
+
+class XmlLibrary(unittest.TestCase):
+    def test_a_song_in_dropbox_is_found_there_before_a_search_by_name(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        tmp = Path(folder.name).resolve()
+        index = filefinder.FileIndex()
+        for place in ("Dropbox/rekordbox/contents", "Music/other"):
+            (tmp / place).mkdir(parents=True)
+            (tmp / place / "edit.mp3").write_bytes(b"x" * 1000)
+            index.by_name.setdefault("edit.mp3", []).append(str(tmp / place / "edit.mp3"))
+        (tmp / "l.xml").write_text('<DJ_PLAYLISTS><COLLECTION><TRACK TrackID="1" Name="Edit" Size="1000" TotalTime="200" '
+                                   'Location="file://localhost/contents/edit.mp3"/></COLLECTION></DJ_PLAYLISTS>')
+        lib = rekordbox.Library()
+        lib.load(str(tmp / "l.xml"))
+        for own, moved in ((tmp / "Dropbox/rekordbox/contents/edit.mp3", None), (tmp / "Music/other/edit.mp3", True)):
+            with mock.patch("pathlib.Path.home", return_value=tmp):
+                filefinder.relocate(lib.tracks, index)
+            self.assertEqual((lib.tracks[0].get("found_path"), lib.tracks[0].get("moved")), (str(own), moved))
+            (tmp / "Dropbox/rekordbox/contents/edit.mp3").unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

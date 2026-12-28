@@ -320,11 +320,17 @@ def _sent_ids(data_dir: Path) -> dict:
 OFFSET_RATE, OFFSET_WINDOW = 11025, 45               # Hz; seconds of audio compared, twice
 
 
-def _file_of(path: str | None, size: int | None, service: int | None) -> str | None:
+def _track(path, size, service, local_path=None, org_path=None) -> dict:
+    return {"path": path, "size": size, "service": service, "local_path": local_path, "org_path": org_path}
+
+
+def _track_of(c) -> dict:
+    return _track(c.FolderPath, c.FileSize, c.ServiceID, c.rb_LocalFolderPath, c.OrgFolderPath)
+
+
+def _file_of(track: dict) -> str | None:
     """The file an entry in the collection stands for, when it is here to open."""
-    if filefinder.usable(path):
-        return path
-    own = filefinder.dropbox_files(path, size, dropbox_roots()) if path and service == filefinder.DROPBOX else []
+    own = filefinder.own_files(track, dropbox_roots())
     return own[0] if len(own) == 1 and filefinder.usable(own[0]) else None
 
 
@@ -348,7 +354,8 @@ def _dropbox_entry(db, path: str | None):
                 continue
             for c in db.query(models.DjmdContent).filter_by(FolderPath=f"/{real.relative_to(folder)}",
                                                             ServiceID=filefinder.DROPBOX, rb_local_deleted=0):
-                if filefinder.dropbox_files(c.FolderPath, c.FileSize, roots) == [str(real)]:
+                own = filefinder.own_files(_track_of(c), roots)
+                if len(own) == 1 and os.path.samefile(own[0], real):
                     return c
     return None
 
@@ -398,7 +405,7 @@ def _copies(db, content, shift: float, path: str) -> list:
         same_size = o.FileSize == content.FileSize
         if not content.ArtistID and not same_size:
             continue
-        theirs = _file_of(o.FolderPath, o.FileSize, o.ServiceID)
+        theirs = _file_of(_track_of(o))
         if theirs and mine:
             trim, later = beatgrid.mp3_trim(theirs), 0.0
             if os.path.getsize(path) != os.path.getsize(theirs) or trim != beatgrid.mp3_trim(path):
@@ -416,12 +423,13 @@ def _norm(s: str | None) -> str:
 
 
 def _song_index(db) -> dict:
-    """The collection by (title, artist): [(ID, length, path, file size, analysis path, service)], newest
-    entry first."""
+    """The collection by (title, artist): [(ID, length, path, file size, analysis path, service, local
+    path, original path)], newest entry first."""
     from pyrekordbox.masterdb import models as m
     out: dict = {}
     rows = (db.query(m.DjmdContent.ID, m.DjmdContent.Length, m.DjmdContent.FolderPath, m.DjmdContent.FileSize,
-                     m.DjmdContent.AnalysisDataPath, m.DjmdContent.ServiceID, m.DjmdContent.Title, m.DjmdArtist.Name)
+                     m.DjmdContent.AnalysisDataPath, m.DjmdContent.ServiceID, m.DjmdContent.rb_LocalFolderPath,
+                     m.DjmdContent.OrgFolderPath, m.DjmdContent.Title, m.DjmdArtist.Name)
             .outerjoin(m.DjmdArtist, m.DjmdArtist.ID == m.DjmdContent.ArtistID)
             .filter(m.DjmdContent.rb_local_deleted == 0).order_by(m.DjmdContent.created_at.desc(), m.DjmdContent.ID))
     for *entry, title, artist in rows:
@@ -451,7 +459,7 @@ def _same_song(it: dict, index: dict, share: Path, used: set) -> tuple[str | Non
     mine = _audio_id(path) if here else None
     same = []
     for e in found:
-        theirs = _file_of(e[2], e[3], e[5]) if here else None
+        theirs = _file_of(_track(e[2], e[3], *e[5:])) if here else None
         if theirs:
             ok = (mine and _audio_id(theirs) == mine
                   and abs(beatgrid.mp3_trim(theirs) - float(r.get("rb_shift") or 0.0)) < 0.001)

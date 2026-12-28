@@ -1,6 +1,7 @@
 """Where a rekordbox song's file is: its own place first, Dropbox included, then a search by name.
 Run: .venv/bin/python -m unittest tests.test_filefinder
 """
+import json
 import os
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import filefinder  # noqa: E402
+from libsync.rekordbox_library import classify_music  # noqa: E402
 
 SONG = "/contents_123/artist/edit.mp3"
 
@@ -40,8 +42,8 @@ class Places(unittest.TestCase):
         self.patch("filefinder.cloud_only", lambda info: info.st_ino in inodes)
         self.patch("builtins.open", side_effect=AssertionError("opened a file"))
 
-    def find(self, path=SONG, size=1000, service=2):
-        self.track = {"path": path, "size": size, "service": service}
+    def find(self, path=SONG, size=1000, service=2, **more):
+        self.track = {"path": path, "size": size, "service": service} | more
         self.counts = filefinder.relocate([self.track], self.index)
         return self.track.get("found_path") if self.track["on_disk"] else None
 
@@ -103,7 +105,67 @@ class TwoCopies(Places):
         self.file("Dropbox/rekordbox" + SONG, 700_000)
         self.assertIsNone(self.find(size=1_000_000))
         self.assertNotIn("found_path", self.track)
-        self.assertEqual(self.counts["to_find"], 0)
+        self.assertEqual((self.track["unclear"], self.counts["unclear"], self.counts["to_find"]), (True, 1, 0))
+
+    def test_the_mark_goes_when_one_of_them_does(self):
+        plain = self.file("Dropbox" + SONG, 600_000)
+        managed = self.file("Dropbox/rekordbox" + SONG, 700_000)
+        track = {"path": SONG, "size": 1_000_000, "service": 2}
+        self.assertEqual(filefinder.relocate([track], self.index)["unclear"], 1)
+        os.remove(plain)
+        self.assertEqual(filefinder.relocate([track], self.index)["unclear"], 0)
+        self.assertEqual((track["found_path"], "unclear" in track), (managed, False))
+
+
+class AsInTheSyncTab(Places):
+    """The places rekordbox records besides the path, resolved as libsync's classify_music does."""
+
+    def both(self, size=1000, **row):
+        track = {"path": row["FolderPath"], "size": size, "service": row["ServiceID"],
+                 "local_path": row.get("rb_LocalFolderPath"), "org_path": row.get("OrgFolderPath")}
+        filefinder.relocate([track], self.index)
+        self.track = track
+        return track.get("found_path") or track["path"], classify_music(row | {"FileSize": size})[0]
+
+    def test_the_local_path_comes_first(self):
+        self.file("Music/other/edit.mp3")
+        self.file("Dropbox" + SONG)
+        own = self.file("local/edit.mp3")
+        self.assertEqual(self.both(FolderPath=SONG, ServiceID=2, rb_LocalFolderPath=own), (own, own))
+        self.assertNotIn("moved", self.track)
+
+    def test_the_original_path_comes_last(self):
+        original = self.file("original/edit.mp3")
+        row = {"FolderPath": str(self.tmp / "Music/edit.mp3"), "ServiceID": 0, "OrgFolderPath": original}
+        self.assertEqual(self.both(**row), (original, original))
+        now = self.file("Music/edit.mp3")
+        self.assertEqual(self.both(**row), (now, now))
+
+    def test_a_path_in_a_dropbox_folder_that_moved(self):
+        self.file("Music/other/edit.mp3")
+        new = self.file("cloud/x/edit.mp3")
+        (self.tmp / ".dropbox").mkdir()
+        (self.tmp / ".dropbox/info.json").write_text(json.dumps({"personal": {"path": str(self.tmp / "cloud")}}))
+        old = str(self.tmp / "Dropbox/x/edit.mp3")
+        self.assertEqual(self.both(FolderPath=old, ServiceID=0), (new, new))
+        self.assertNotIn("moved", self.track)
+
+    def test_two_different_places_in_one_dropbox_are_not_guessed_at(self):
+        (self.tmp / ".dropbox").mkdir()
+        (self.tmp / ".dropbox/info.json").write_text(json.dumps({"personal": {"path": str(self.tmp / "cloud")}}))
+        self.file("cloud/one/edit.mp3")
+        self.file("cloud/two/edit.mp3")
+        row = {"FolderPath": "/two/edit.mp3", "ServiceID": 2, "OrgFolderPath": str(self.tmp / "Dropbox/one/edit.mp3")}
+        self.assertEqual(self.both(**row), ("/two/edit.mp3", row["OrgFolderPath"]))
+        self.assertFalse(self.track["on_disk"])
+
+    def test_a_link_out_of_dropbox_is_not_followed(self):
+        outside = self.file("Music/edit.mp3")
+        self.index.by_name.clear()
+        link = self.tmp / ("Dropbox" + SONG)
+        link.parent.mkdir(parents=True)
+        link.symlink_to(outside)
+        self.assertEqual(self.both(FolderPath=SONG, ServiceID=2), (SONG, SONG))
 
 
 class CutOff(Places):
