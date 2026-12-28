@@ -742,6 +742,7 @@
         <button id="s-again">Rebuild</button>
         <button class="primary" id="s-export">Export rekordbox playlist</button>
         <button id="s-serato" title="A crate in Serato DJ, in this order (quit Serato first)">Send to Serato</button></div>
+      <div id="s-out" role="status" aria-atomic="false"></div>
       <div class="stats">
         <span title="The time you'll play, counting only the part of each song you use">Length <b>${fmtLen(r.total)}</b> ${inWindow ? "✓" : `<span class="warnx">(target ${s.target_min}–${s.target_max} min)</span>`}${
           st.music && st.music > r.total + 60 ? ` <span class="ta">from ${fmtLen(st.music)} of music</span>` : ""}</span>
@@ -798,7 +799,7 @@
         <td class="tr ${t.transition && t.transition.includes("✓") ? "ok" : ""}">${esc(t.transition || "Opener")}</td>
         <td class="why">${esc((t.why || []).join(" · "))}</td>
         <td><button class="link bare" data-drop="${esc(t.uid)}" title="Remove from the set (Rebuild won't bring it back)" aria-label="Remove ${esc(t.title)} from the set">✕</button></td></tr>${gapRow(t.uid)}`).join("")}
-      </tbody></table>`}<div id="s-out"></div></div>`;
+      </tbody></table>`}</div>`;
     showNow();
     renderFound();
     $("#s-add").onclick = () => { P.adding = !P.adding; P.note = null; renderSet(); (P.adding ? $("#s-addq") : $("#s-add")).focus(); };
@@ -813,7 +814,8 @@
     $("#s-serato").onclick = () => sendSerato({ name: $("#s-name").value, uids: P.set.tracks.map((t) => t.uid) }, $("#s-out"));
     $("#s-export").onclick = async () => {
       const res = await api("/api/sets/export", { name: $("#s-name").value, uids: P.set.tracks.map((t) => t.uid),
-                                                   history_key: P.set.history_key });
+                                                   history_key: P.set.history_key })
+        .catch((e) => ({ error: `Couldn't export this set: ${e.message}` }));
       showExported(res, $("#s-out"), true);
     };
   }
