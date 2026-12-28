@@ -2,7 +2,8 @@
 
 Two ways to read the library:
 - LiveLibrary: rekordbox's own database (master.db), found through rekordbox's settings, so it
-  follows the library wherever rekordbox keeps it (e.g. on an external drive). The database is
+  follows the library wherever rekordbox keeps it (e.g. on an external drive). `filefinder.relocate` then says
+  which songs are on this Mac: a Dropbox song's `path` is not where its file is. The database is
   encrypted; it's opened with the key from the open-source pyrekordbox project, always from a
   read-only copy, so rekordbox's files are never touched. Refreshes whenever rekordbox saves.
 - Library: an XML export (File → Export Collection in xml format), used as a fallback.
@@ -322,7 +323,7 @@ class LiveLibrary:
             con.execute(f"PRAGMA key='{rbdb.deobfuscate(rbdb.BLOB)}'")
             rows = con.execute("""
                 SELECT c.ID, c.Title, a.Name, g.Name, k.ScaleName, l.Name, c.BPM, c.Length, c.FolderPath,
-                       c.FileSize, c.Rating, c.DJPlayCount, c.created_at, c.Commnt, c.ReleaseYear
+                       c.FileSize, c.Rating, c.DJPlayCount, c.created_at, c.Commnt, c.ReleaseYear, c.ServiceID
                 FROM djmdContent c
                 LEFT JOIN djmdArtist a ON a.ID = c.ArtistID LEFT JOIN djmdGenre g ON g.ID = c.GenreID
                 LEFT JOIN djmdKey k ON k.ID = c.KeyID LEFT JOIN djmdLabel l ON l.ID = c.LabelID
@@ -349,7 +350,7 @@ class LiveLibrary:
 
         tracks, by_id = [], {}
         for (cid, title, artist, genre, key, label, bpm, length, fpath, size, rating, plays, added,
-             comment, year) in rows:
+             comment, year, service) in rows:
             if not fpath or not fpath.startswith("/") or "/rekordbox/Sampler/" in fpath or (length or 0) < 30:
                 continue                      # skip sampler one-shots and streaming / non-file entries
             bpm = (bpm or 0) / 100 or None
@@ -357,13 +358,12 @@ class LiveLibrary:
                 "id": str(cid), "title": title or Path(fpath).stem, "artist": artist or "",
                 "genre": display_genre(genre) if norm_genre(genre) else None,
                 "bpm": round(bpm, 1) if bpm else None, **_key_fields(key),
-                "duration": float(length or 0) or None, "path": fpath, "size": size,
+                "duration": float(length or 0) or None, "path": fpath, "size": size, "service": service,
                 "added": added, "rating": int(rating or 0), "comments": comment or "", "label": label or "",
                 "year": str(year or ""), "playcount": int(plays or 0), "source": "rekordbox",
             }
             m = re.search(r"energy\s*(\d{1,2})", row["comments"], re.I)
             row["energy"] = float(m.group(1)) if m else None
-            row["on_disk"] = os.path.exists(fpath)
             tracks.append(row)
             by_id[row["id"]] = row
         members: dict[str, list[str]] = {}
@@ -399,7 +399,7 @@ class LiveLibrary:
         self.playlists = [{"id": n["id"], "name": n["name"], "path": n["path"], "track_ids": n["track_ids"]}
                           for n in nodes if n["kind"] == "playlist" and n["track_ids"]]
         self.info = {"path": str(src), "exported": mtime, "tracks": len(tracks), "playlists": len(self.playlists),
-                     "on_disk": sum(1 for t in tracks if t["on_disk"]), "version": None}
+                     "version": None}
         return self.info
 
 
