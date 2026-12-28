@@ -3,6 +3,7 @@
 Run: .venv/bin/python -m unittest tests.test_librarytab
 """
 import datetime
+import itertools
 import os
 import random
 import sys
@@ -13,6 +14,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+
+from flask import Flask
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -86,9 +89,10 @@ class Lists(LibraryCase):
                   playlists=[{"id": "p", "name": "Set", "path": [], "track_ids": ["1", "1"]}],
                   sessions=[{"id": "h", "name": "Friday", "date": "2026-12-01", "track_ids": ["1"]}])
         self.assertEqual(self.songs()["rows"], [{
-            "id": "1", "title": "One", "artist": "Someone", "bpm": 124.0, "camelot": "8A", "key": "Am", "genre": "House",
-            "stars": 4, "added": "2026-01-02", "last_played": "2026-12-01", "plays": 1, "cues": 2, "playlists": 1,
-            "on_disk": True, "cloud": False, "where": None, "size": None, "problems": [], "group": None}])
+            "id": "1", "title": "One", "artist": "Someone", "bpm": 124.0, "camelot": "8A", "key": "Am",
+            "genre": "House", "stars": 4, "added": "2026-01-02", "last_played": "2026-12-01", "plays": 1, "cues": 2,
+            "playlists": 1, "on_disk": True, "cloud": False, "where": None, "size": None, "problems": [],
+            "group": None}])
 
     def test_stars_from_an_xml_export_are_out_of_five_too(self):
         self.load(*(song(str(n), f"{n}", rating=rating) for n, rating in enumerate((0, 51, 153, 255))))
@@ -113,9 +117,15 @@ class Lists(LibraryCase):
             self.assertIn("Still looking", self.songs()["note"])
         self.assertIsNone(self.songs()["note"])
 
+    def test_a_song_whose_file_can_not_be_told_apart_is_not_being_looked_for(self):
+        self.load(song("1", "One", on_disk=False, unclear=True))
+        with mock.patch.dict(librarytab.CTX, searched=lambda: False):
+            self.assertIsNone(self.songs()["note"])
+        self.assertEqual(self.row("1")["problems"][0], "unclear")
+
     def test_needs_attention_starts_with_songs_that_are_not_here(self):
-        self.load(song("1", "A", genre=None), song("2", "B", on_disk=False, cloud_only=True), song("3", "C", on_disk=False),
-                  song("4", "D"), cues={i: [1.0] for i in "1234"},
+        self.load(song("1", "A", genre=None), song("2", "B", on_disk=False, cloud_only=True),
+                  song("3", "C", on_disk=False), song("4", "D"), cues={i: [1.0] for i in "1234"},
                   playlists=[{"id": "p", "name": "Set", "path": [], "track_ids": list("1234")}])
         self.assertEqual(self.ids(view="attention"), ["3", "2", "1"])
         self.assertEqual(self.ids(view="attention", problem="no_genre"), ["1"])
@@ -161,7 +171,8 @@ class Played(LibraryCase):
 
     def test_the_sessions_and_how_many_songs_each_shows(self):
         self.assertEqual(self.facets()["sessions"], [{"id": "new", "name": "Friday", "date": days_ago(10), "songs": 3},
-                                                     {"id": "old", "name": "Summer", "date": days_ago(200), "songs": 1}])
+                                                     {"id": "old", "name": "Summer",
+                                                      "date": days_ago(200), "songs": 1}])
 
     def test_without_a_session_every_played_song_the_latest_first(self):
         self.assertEqual(self.ids(view="played"), ["1", "2"])
@@ -194,8 +205,8 @@ class Filters(LibraryCase):
     def test_search_looks_in_title_artist_label_and_comments(self):
         self.load(song("1", "Café del Mar", "Énergie"), song("2", "Two", label="Defected"),
                   song("3", "Three", comments="Peak time"), song("4", "Привет"))
-        for text, found in {"cafe": ["1"], "CAFÉ energie": ["1"], "defect": ["2"], "time peak": ["3"], "привет": ["4"],
-                            "cafe two": [], "   ": ["1", "3", "2", "4"]}.items():
+        for text, found in {"cafe": ["1"], "CAFÉ energie": ["1"], "defect": ["2"], "time peak": ["3"],
+                            "привет": ["4"], "cafe two": [], "   ": ["1", "3", "2", "4"]}.items():
             with self.subTest(text):
                 self.assertEqual(self.ids(q=text), found)
 
@@ -204,16 +215,22 @@ class Filters(LibraryCase):
                   song("3", "Unread", key="Unknown", camelot=None),
                   playlists=[{"id": "p", "name": "Set", "path": ["Clubs"], "track_ids": ["2"]}])
         for query, found in (({"genre": "Techno"}, ["1"]), ({"bpm1": "125"}, ["1"]), ({"bpm2": "124"}, ["2", "3"]),
-                             ({"bpm1": 124, "bpm2": 130}, ["1", "2", "3"]), ({"key": "4A"}, ["1"]), ({"key": "Fm"}, ["1"]),
-                             ({"key": "Unknown"}, ["3"]), ({"stars": "4"}, ["1"]), ({"playlist": "p"}, ["2"]),
-                             ({"genre": "House", "key": "8A"}, ["2"]), ({"genre": "", "bpm1": ""}, ["1", "2", "3"])):
+                             ({"bpm1": 124, "bpm2": 130}, ["1", "2", "3"]), ({"key": "4A"}, ["1"]),
+                             ({"key": "Fm"}, ["1"]), ({"key": "Unknown"}, ["3"]), ({"stars": "4"}, ["1"]),
+                             ({"playlist": "p"}, ["2"]), ({"genre": "House", "key": "8A"}, ["2"]),
+                             ({"genre": "", "bpm1": ""}, ["1", "2", "3"])):
             with self.subTest(query):
                 self.assertEqual(self.ids(**query), found)
         facets = self.facets()
         self.assertEqual(facets["genres"], [{"name": "House", "songs": 2}, {"name": "Techno", "songs": 1}])
-        self.assertEqual(facets["keys"], [{"camelot": "4A", "key": "Fm", "songs": 1}, {"camelot": "8A", "key": "Am", "songs": 1},
+        self.assertEqual(facets["keys"], [{"camelot": "4A", "key": "Fm", "songs": 1},
+                                          {"camelot": "8A", "key": "Am", "songs": 1},
                                           {"camelot": None, "key": "Unknown", "songs": 1}])
         self.assertEqual(facets["playlists"], [{"id": "p", "name": "Set", "path": ["Clubs"], "songs": 1}])
+
+    def test_a_key_is_found_as_the_list_of_keys_gives_it(self):
+        self.load(song("1", "One", key="Weird ", camelot=None))
+        self.assertEqual(self.ids(key=self.facets()["keys"][0]["key"]), ["1"])
 
     def test_every_sort_puts_songs_without_the_value_last(self):
         bare = {"title": "", "artist": "", "genre": None, "bpm": None, "camelot": None, "key": None, "added": None,
@@ -239,9 +256,10 @@ class Filters(LibraryCase):
 
     def test_bad_values_are_refused(self):
         self.load(song("1", "One"))
-        for query in ({"view": "x"}, {"sort": "path"}, {"dir": "up"}, {"bpm1": "fast"}, {"bpm2": "nan"}, {"bpm1": "inf"},
-                      {"stars": "6"}, {"stars": "-1"}, {"stars": "2.5"}, {"notplayed": "2w"}, {"problem": "bad"},
-                      {"playlist": "gone"}, {"view": "played", "session": "gone"}, {"offset": "-1"}, {"offset": "x"},
+        for query in ({"view": "x"}, {"sort": "path"}, {"dir": "up"}, {"bpm1": "fast"}, {"bpm2": "nan"},
+                      {"bpm1": "inf"}, {"stars": "6"}, {"stars": "-1"}, {"stars": "2.5"}, {"notplayed": "2w"},
+                      {"problem": "bad"}, {"playlist": "gone"}, {"view": "played", "session": "gone"}, {"offset": "-1"},
+                      {"offset": "x"},
                       {"limit": "0"}, {"limit": "501"}, {"offset": "9" * 5000}):
             with self.subTest(str(query)[:60]):
                 self.assertTrue(self.songs(400, **query)["error"])
@@ -271,6 +289,21 @@ class Versions(LibraryCase):
     def test_a_song_whose_file_was_found_ends_them_too(self):
         self.state["lib"].tracks[300].update(on_disk=True, found_path="/Volumes/USB/300.mp3", moved=True)
         self.stale()
+
+    def test_a_song_found_to_be_unclear_ends_them_too(self):
+        self.state["lib"].tracks[300].update(unclear=True)
+        self.stale()
+
+    def test_two_first_requests_get_one_version(self):
+        both = threading.Barrier(2, timeout=5)
+        self.refresh.side_effect = lambda: both.wait()
+        librarytab.CTX["songs"], got = None, []
+        threads = [threading.Thread(target=lambda: got.append(librarytab._songs())) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual((len(got), len({songs.version for songs in got})), (2, 1))
 
     def test_a_library_that_went_away_ends_them_too(self):
         self.state["lib"] = None
@@ -383,6 +416,30 @@ class Export(LibraryCase):
         self.load(*self.state["lib"].tracks)
         self.assertTrue(self.export(409, name="x", query={"version": version})["stale"])
 
+    def test_a_body_that_is_not_an_object_is_refused(self):
+        alone = Flask(__name__)
+        alone.register_blueprint(librarytab.bp)
+        for body, web in itertools.product(([1], "x", 5, True, [], None), (self.web, alone.test_client())):
+            with self.subTest(body=body, app=web.application.name):
+                response = web.post("/api/lib/export", json=body)
+                self.assertEqual((response.status_code, "error" in (response.get_json() or {})), (400, True))
+
+    def test_a_playlist_file_that_could_not_be_finished_is_removed(self):
+        def full(path, mode, **kwargs):
+            file = open(path, mode, **kwargs)
+            file.write = mock.Mock(side_effect=OSError(28, "No space left on device"))
+            return file
+
+        with mock.patch("librarytab.open", full, create=True):
+            self.assertIn("No space left", self.export(409, name="x", ids=["1"])["error"])
+        self.assertEqual(list(self.sets.iterdir()), [])
+
+    def test_a_line_break_in_a_text_adds_no_line_to_the_playlist(self):
+        self.load(song("1", "c\n/etc/evil.mp3", "a\r/etc/two.mp3"))
+        lines = Path(self.export(name="x\u2028/etc/three.mp3", ids=["1"])["m3u"]).read_text().splitlines()
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(lines[3], "/Music/1.mp3")
+
     def test_bad_filters_are_refused_here_too(self):
         for query in ({"bpm1": []}, {"q": ["x"]}, {"stars": True}, {"view": {}}):
             with self.subTest(query):
@@ -398,10 +455,12 @@ class Large(LibraryCase):
         pick, words = random.Random(1), [f"word{n}" for n in range(400)]
         tracks = [song(str(n), f"{pick.choice(words)} {pick.choice(words)}", pick.choice(words).title(),
                        genre=pick.choice(("House", "Techno", None)), bpm=pick.choice((None, 120.0, 128.5)),
-                       duration=float(pick.randrange(120, 420)), comments="played at the club " * 3) for n in range(30_000)]
+                       duration=float(pick.randrange(120, 420)), comments="played at the club " * 3)
+                  for n in range(30_000)]
         ids = [t["id"] for t in tracks]
         self.load(*tracks, cues={i: [1.0] for i in ids[::2]},
-                  playlists=[{"id": str(n), "name": str(n), "path": [], "track_ids": pick.sample(ids, 100)} for n in range(300)],
+                  playlists=[{"id": str(n), "name": str(n), "path": [], "track_ids": pick.sample(ids, 100)}
+                             for n in range(300)],
                   sessions=[{"id": str(n), "name": str(n), "date": days_ago(n), "track_ids": pick.sample(ids, 60)}
                             for n in range(300)])
         self.songs()

@@ -26,7 +26,8 @@ class Problems(unittest.TestCase):
 
     def test_each_one_alone(self):
         for name, changes in {"missing": {"on_disk": False}, "cut_off": {"on_disk": False, "incomplete": True},
-                              "cloud": {"on_disk": False, "cloud_only": True}, "moved": {"moved": True},
+                              "cloud": {"on_disk": False, "cloud_only": True},
+                              "unclear": {"on_disk": False, "unclear": True}, "moved": {"moved": True},
                               "no_cues": {"has_cues": False}, "no_genre": {"genre": None}, "no_bpm": {"bpm": None},
                               "no_key": {"key": None, "camelot": None}, "no_playlist": {"in_playlist": False}}.items():
             with self.subTest(name):
@@ -35,7 +36,7 @@ class Problems(unittest.TestCase):
     def test_together_they_come_in_the_order_of_the_list(self):
         self.assertEqual(self.problems(has_cues=False, in_playlist=False, on_disk=False, incomplete=True, genre=None,
                                        bpm=None, key=None, camelot=None, moved=True),
-                         [name for name in libcheck.PROBLEMS if name not in ("missing", "cloud")])
+                         [name for name in libcheck.PROBLEMS if name not in ("missing", "unclear", "cloud")])
 
     def test_a_dropbox_song_at_its_own_place_is_neither_missing_nor_moved(self):
         self.assertEqual(self.problems(path="/contents/song.mp3", found_path="/Users/dj/Dropbox/contents/song.mp3"), [])
@@ -55,7 +56,8 @@ class Duplicates(unittest.TestCase):
         return [[s["id"] for s in group] for group in libcheck.duplicates(list(songs))]
 
     def test_the_same_title_artist_and_length(self):
-        self.assertEqual(self.groups(song("1"), song("2", title="Other"), song("3", path="/b.wav", size=5)), [["1", "3"]])
+        self.assertEqual(self.groups(song("1"), song("2", title="Other"), song("3", path="/b.wav", size=5)),
+                         [["1", "3"]])
 
     def test_capitals_and_spaces_make_no_difference(self):
         self.assertEqual(self.groups(song("1"), song("2", title=" SONG "), song("3", artist="SOMEONE ")),
@@ -68,13 +70,22 @@ class Duplicates(unittest.TestCase):
         self.assertEqual(self.groups(song("1", duration=300), song("2", duration=301)), [["1", "2"]])
         self.assertEqual(self.groups(song("1", duration=300), song("2", duration=301.5)), [])
 
-    def test_no_two_songs_in_a_group_differ_by_more(self):
-        self.assertEqual(self.groups(*(song(str(n), duration=300 + n) for n in range(4))), [["0", "1"], ["2", "3"]])
+    def test_a_song_within_a_second_of_its_neighbour_joins_the_group(self):
+        self.assertEqual(self.groups(*(song(str(n), duration=length) for n, length in enumerate((302, 300, 301, 304)))),
+                         [["0", "1", "2"]])
 
     def test_without_an_artist_the_size_must_match_too(self):
         self.assertEqual(self.groups(song("1", artist=""), song("2", artist="", size=7)), [])
         self.assertEqual(self.groups(song("1", artist=""), song("2", artist=None)), [["1", "2"]])
         self.assertEqual(self.groups(song("1", artist="", size=None), song("2", artist="", size=None)), [])
+
+    def test_a_placeholder_is_no_artist(self):
+        for artist in ("Unknown Artist", "UNKNOWN", " unknown  artist "):
+            with self.subTest(artist):
+                self.assertEqual(self.groups(song("1", artist=artist), song("2", artist=artist, size=7)), [])
+                self.assertEqual(self.groups(song("1", artist=artist), song("2", artist="")), [["1", "2"]])
+        self.assertEqual(self.groups(song("1", artist="Various Artists"), song("2", artist="Various Artists", size=7)),
+                         [["1", "2"]])
 
     def test_songs_without_a_title_or_a_length_are_left_out(self):
         self.assertEqual(self.groups(song("1", title=""), song("2", title=None), song("3", duration=None),
@@ -94,7 +105,8 @@ class Plays(unittest.TestCase):
 
     def test_a_session_without_a_date_still_counts(self):
         self.assertEqual(libcheck.plays([{"id": "a", "date": None, "track_ids": ["1"]},
-                                         {"id": "b", "date": "2026-11-01", "track_ids": ["1"]}]), {"1": (2, "2026-11-01")})
+                                         {"id": "b", "date": "2026-11-01", "track_ids": ["1"]}]),
+                         {"1": (2, "2026-11-01")})
         self.assertEqual(libcheck.plays([{"id": "a", "date": None, "track_ids": ["1"]}]), {"1": (1, "")})
 
     def test_no_history(self):

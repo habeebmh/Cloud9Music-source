@@ -122,8 +122,8 @@ def _place(track: dict) -> str | None:
 
 def _marks(tracks: list[dict]) -> list[tuple]:
     """What a search for the files changes in tracks that are already loaded."""
-    return [(t.get("on_disk"), t.get("found_path"), t.get("moved"), t.get("incomplete"), t.get("cloud_only"))
-            for t in tracks]
+    return [(t.get("on_disk"), t.get("found_path"), t.get("moved"), t.get("incomplete"), t.get("cloud_only"),
+             t.get("unclear")) for t in tracks]
 
 
 class Songs:
@@ -181,6 +181,7 @@ def _songs() -> Songs | None:
         CTX["refresh"]()
     if state["lock"].acquire(blocking=songs is None):
         try:
+            songs = CTX["songs"]     # another request may have built it while this one waited
             lib = state["lib"]
             if lib is None:
                 songs = None
@@ -241,8 +242,8 @@ def _tests(songs: Songs, query: dict) -> list:
     low, high = _number(query, "bpm1"), _number(query, "bpm2")
     if low is not None or high is not None:
         tests.append(lambda s: s.row["bpm"] and (low or 0) <= s.row["bpm"] <= (math.inf if high is None else high))
-    key = _text(query, "key")
-    if key:
+    if _text(query, "key"):
+        key = str(query.get("key"))     # as the list of keys gives it, spaces and all
         camelot = analysis.to_camelot(key)
         tests.append(lambda s: s.row["camelot"] == camelot if camelot else s.row["key"] == key)
     stars = _number(query, "stars", int, 0, 5)
@@ -363,7 +364,9 @@ def api_preview():
 @bp.post("/api/lib/export")
 def api_export():
     """The chosen songs {name, ids}, or everything a list shows {name, query}, where query has what /songs takes."""
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise Refused("Choose the songs to save.")
     ids, query, songs = data.get("ids"), data.get("query"), _songs()
     if songs is None:
         raise Refused(NOT_LOADED, 409)
@@ -396,8 +399,13 @@ def _save(name: str, tracks: list[dict]) -> dict:
     for candidate in numbered(made.stem):
         path = CTX["sets"] / f"{candidate}.m3u8"
         try:
-            with open(path, "x", encoding="utf-8") as file:
-                file.write(text)
+            file = open(path, "x", encoding="utf-8")
         except FileExistsError:
             continue
+        try:
+            with file:
+                file.write(text)
+        except OSError:
+            path.unlink(missing_ok=True)
+            raise
         return {"m3u": str(path), "tracks": result["tracks"], "missing": result["missing"]}
