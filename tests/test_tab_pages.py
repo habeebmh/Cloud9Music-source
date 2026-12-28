@@ -300,6 +300,28 @@ class SetExport(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, "needs node to run the page's scripts")
+class SetTable(unittest.TestCase):
+    def test_what_a_narrow_table_folds_away_is_under_the_title(self):
+        o = run(["playlists.js"], PLAYLISTS + 'const cell = $$("tr[data-uid]")[1].cells[3];'
+                'out.mix = words(cell.querySelector(".t-mix")); out.why = words(cell.querySelector(".t-why"));'
+                'out.cells = $$("tr[data-uid]")[1].cells.length; out.heads = $$("table.set th").length;')
+        self.assertEqual(o, {"mix": "Mix in: 8A → 9A ✓", "why": "House · In your playlist Warm-up", "cells": 12, "heads": 12})
+
+    def test_each_fact_shows_in_one_place_at_every_width(self):
+        css = re.sub(r"\s+", " ", HTML[:HTML.index("</style>")])
+        self.assertRegex(css, r"\.t-mix, \.t-why \{ display: none; \}")
+        for width, column, line in ((1240, r"\.why, table\.set \.t-genre", "why"), (1000, r"\.tr", "mix")):
+            self.assertRegex(css, rf"@media \(max-width: {width}px\) \{{ table\.set {column} \{{ display: none; \}} "
+                                  rf"table\.set \.t-{line} \{{ display: block; \}}")
+
+    def test_the_arrow_keys_still_move_a_song(self):
+        o = run(["playlists.js"], PLAYLISTS + 'answers["/api/sets/order"] = (b) => ({ tracks: b.uids.map(track), total: 600, stats: {}, added: [] });'
+                '$("[data-grip=a]").focus(); key("ArrowDown"); await rest();'
+                'out.order = $$("tr[data-uid]").map((r) => r.dataset.uid).join(""); out.on = document.activeElement.dataset.grip;')
+        self.assertEqual(o, {"order": "bac", "on": "a"})
+
+
+@unittest.skipUnless(NODE, "needs node to run the page's scripts")
 class DownloadFocus(unittest.TestCase):
     def see(self, scenario):
         return run(["downloader.js"], DOWNLOADS + scenario)

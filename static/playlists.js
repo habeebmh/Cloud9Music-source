@@ -784,14 +784,16 @@
         P.note.uid && P.view === "table" ? ` <button class="link" data-show="${esc(P.note.uid)}">Show it</button>` : ""}</div>` : ""}
       <div id="s-now" class="nowplay" hidden></div>
       ${P.view === "journey" ? journeyHTML() : `
-      <table class="tl set"><thead><tr><th></th><th>#</th><th>Start</th><th>Track</th><th></th><th>BPM</th><th>Key</th><th>Energy</th><th class="t-genre">Genre</th><th>Mix in</th><th class="why">Why it's here</th><th></th></tr></thead><tbody>
+      <table class="tl set"><thead><tr><th></th><th>#</th><th>Start</th><th>Track</th><th></th><th>BPM</th><th>Key</th><th>Energy</th><th class="t-genre">Genre</th><th class="tr">Mix in</th><th class="why">Why it's here</th><th></th></tr></thead><tbody>
       ${r.tracks.map((t, i) => `<tr data-uid="${esc(t.uid)}">
         <td class="grip-cell"><button class="grip" data-grip="${esc(t.uid)}" title="Drag to move (or use the ↑ ↓ keys)" aria-label="Move ${esc(t.title)}">⋮⋮</button></td>
         <td class="num ta">${i + 1}</td><td class="num ta">${fmtTime(t.start)}</td>
         <td><div class="tt">${playBtn(t)}${esc(t.title)}</div><div class="ta">${esc(t.artist || "")} · ${playedOf(t)}</div>
             ${t.on_disk ? (t.found_path ? `<div class="ta" title="${esc(t.found_path)}">File moved; found it at its new location</div>` : "")
               : t.incomplete ? `<div class="warnx" title="${esc(t.found_path || t.path)}">File is cut off (an incomplete copy); copy it again</div>`
-              : '<div class="warnx">File not found on this Mac or connected drives</div>'}</td>
+              : '<div class="warnx">File not found on this Mac or connected drives</div>'}
+            <div class="ta t-mix">${t.transition ? `Mix in: ${esc(t.transition)}` : "Opener"}</div>
+            <div class="ta t-why">${esc([t.genre, ...(t.why || [])].filter(Boolean).join(" · "))}</div></td>
         <td><span class="src ${t.origin || t.source}">${fromTxt(t)}</span></td>
         <td class="num">${bpmOf(t)}</td><td class="nw">${keyCell(t)}</td>
         <td class="nw">${ebar(t.energy)}${t.energy_estimated ? '<span class="ta" title="Estimated from BPM and playlist names"> est.</span>' : ""}</td>

@@ -245,7 +245,10 @@
   .ebar i { display: block; height: 100%; background: linear-gradient(90deg, var(--e-calm), var(--e-easy), var(--e-groove), var(--e-high), var(--e-peak)); }
   .why { color: var(--muted); font-size: var(--fs-s); } .tr { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; }
   #s-add { white-space: nowrap; }
-  @media (max-width: 960px) { table.set .why, table.set .t-genre { display: none; } }   /* narrow window: keep the titles and ✕ in view */
+  /* a narrow window folds these columns under the title, so the titles stay readable */
+  .t-mix, .t-why { display: none; }
+  @media (max-width: 1240px) { table.set .why, table.set .t-genre { display: none; } table.set .t-why { display: block; } }
+  @media (max-width: 1000px) { table.set .tr { display: none; } table.set .t-mix { display: block; } }
   @media (max-width: 660px) { .src-mix { flex-wrap: wrap; } .setcard { overflow-x: auto; } }   /* smallest window at the Larger text size */
   .tr.ok { color: var(--text); }
   .warnx { color: var(--text); font-size: var(--fs-s); }
