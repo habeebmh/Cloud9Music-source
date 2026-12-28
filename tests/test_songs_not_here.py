@@ -5,6 +5,7 @@ Run: .venv/bin/python -m unittest tests.test_songs_not_here
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ os.environ.update(MD_DATA_DIR=str(TMP / "data"), DOWNLOAD_DIR=str(TMP / "downloa
 import analyze_tab  # noqa: E402
 import app  # noqa: E402
 import filefinder  # noqa: E402
+from tests.test_rekordbox_paths import make_master  # noqa: E402
 
 
 class Songs(unittest.TestCase):
@@ -317,6 +319,51 @@ class Watching(Songs):
             app.watch_library(self.seen)
         self.assertEqual(self.loads, [False, True])
         self.build.assert_not_called()
+
+
+class WhileItLoads(unittest.TestCase):
+    """Other pages read the library while a new copy of it loads."""
+
+    def watch(self, lib, path):
+        """What a page sees of the one song's marks just before and after its file is looked for."""
+        seen, relocate = [], app.filefinder.relocate
+
+        def looking(tracks, index):
+            seen.append([t.get("on_disk") for t in lib.tracks])
+            counts = relocate(tracks, index)
+            seen.append([t.get("on_disk") for t in lib.tracks])
+            return counts
+
+        state = {"lock": threading.RLock(), "lib": lib if lib.tracks else None, "status": {}}
+        with mock.patch.object(app, "lib_state", state), mock.patch.object(app, "_pick_library", lambda: (lib, path, None)), \
+                mock.patch.object(app.filefinder, "relocate", looking):
+            status = app.refresh_library(force=True)
+        self.assertNotIn("error", status)
+        self.assertEqual((status["on_disk"], [t["on_disk"] for t in lib.tracks]), (1, [True]))
+        return seen
+
+    def check(self, lib, path, change):
+        self.assertEqual(self.watch(lib, path)[0], [])
+        self.assertEqual(self.watch(lib, path), [[True], [True]])
+        change()
+        self.assertEqual(self.watch(lib, path), [[True], [True]])
+
+    def test_an_xml_library(self):
+        with tempfile.TemporaryDirectory() as folder:
+            song, xml = Path(folder) / "song.mp3", Path(folder) / "l.xml"
+            song.write_bytes(b"x" * 1000)
+            xml.write_text(f'''<DJ_PLAYLISTS><COLLECTION><TRACK TrackID="1" Name="Song" Size="1000"
+                Location="file://localhost{song}"/></COLLECTION></DJ_PLAYLISTS>''')
+            self.check(app.rekordbox.Library(), str(xml), lambda: os.utime(xml, (1, 1)))
+
+    def test_the_live_library(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            song, db = tmp / "song.mp3", tmp / "master.db"
+            song.write_bytes(b"x" * 1000)
+            make_master(db, {"ID": "1", "Title": "Song", "FolderPath": str(song), "FileSize": 1000, "Length": 200,
+                             "ServiceID": 0, "ArtistID": "", "KeyID": ""})
+            self.check(app.rekordbox.LiveLibrary(tmp / "copy"), str(db), lambda: os.utime(db, (1, 1)))
 
 
 if __name__ == "__main__":

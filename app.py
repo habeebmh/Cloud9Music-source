@@ -585,8 +585,8 @@ def refresh_library(force: bool = False) -> dict:
             changed = force or lib is not lib_state["lib"] or (lib.changed(path) if hasattr(lib, "changed")
                                                                  else lib.path != path)
             if changed:
-                info = lib.load(path)
-                counts = filefinder.relocate(lib.tracks, FILE_INDEX)
+                counts: dict = {}
+                info = lib.load(path, lambda tracks: counts.update(filefinder.relocate(tracks, FILE_INDEX)))
                 lib_state["lib"] = lib
                 age_days = (time.time() - info["exported"]) / 86400
                 live = getattr(lib, "kind", "") == "rekordbox"

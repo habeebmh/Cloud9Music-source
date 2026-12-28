@@ -294,11 +294,13 @@ class LiveLibrary:
         now = time.time()
         return now - m > 3 and now - self.loaded_at > 30
 
-    def load(self, path: str) -> dict:
+    def load(self, path: str, place=lambda tracks: None) -> dict:
+        """`place(tracks)` finds the songs' files. It runs before other pages can see the new tracks."""
         src = Path(path)
         if not src.is_file():
             raise FileNotFoundError(path)
         if self.path == str(src) and self.mtime == _db_mtime(src):
+            place(self.tracks)
             return self.info
         # Copy the database (+ its write-ahead log) so rekordbox's files are never opened by us.
         # If rekordbox saved while we were copying, copy again so the snapshot is consistent.
@@ -397,6 +399,7 @@ class LiveLibrary:
                                           "may differ a little from rekordbox's list.")
             raw.append(node)
         nodes = _tree_nodes(raw)
+        place(tracks)
         self.path, self.mtime, self.loaded_at = str(src), mtime, time.time()
         self.tracks, self.by_id = tracks, by_id
         self.cues = {k: sorted(set(v)) for k, v in cues.items() if k in by_id}
@@ -427,11 +430,13 @@ class Library:
         self.nodes: list[dict] = []       # the whole playlist tree, folders included
         self.info: dict = {}
 
-    def load(self, path: str) -> dict:
+    def load(self, path: str, place=lambda tracks: None) -> dict:
+        """`place(tracks)` finds the songs' files. It runs before other pages can see the new tracks."""
         p = Path(path)
         if not p.is_file():
             raise FileNotFoundError(path)
         if self.path == str(p) and self.mtime == p.stat().st_mtime:
+            place(self.tracks)
             return self.info
         root = ET.parse(p).getroot()
         tracks, by_id, cues = [], {}, {}
@@ -487,6 +492,7 @@ class Library:
         on_disk = sum(1 for t in tracks if t["path"] and os.path.exists(t["path"]))
         for t in tracks:
             t["on_disk"] = bool(t["path"]) and os.path.exists(t["path"])
+        place(tracks)
         self.path, self.mtime = str(p), p.stat().st_mtime
         self.tracks, self.by_id, self.playlists, self.cues = tracks, by_id, playlists, cues
         self.nodes = nodes
