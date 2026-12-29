@@ -443,6 +443,33 @@ class AnalysisKeepsAndSurvives(unittest.TestCase):
                 self.assertRaisesRegex(serato.SendError, "disk is full. Free some space on it, then try again"):
             self.send(self.a)
 
+    def test_a_full_data_folder_on_another_disk_is_named(self):
+        import errno
+        real, ismount, data = open, os.path.ismount, os.path.realpath(self.data)
+
+        class Full:
+            def __init__(self, handle):
+                self.handle = handle
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                self.handle.close()
+
+            def write(self, _):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        def on_a_full_disk(file, mode="r", *args, **kwargs):
+            handle = real(file, mode, *args, **kwargs)
+            full = "w" in mode and os.path.realpath(file).startswith(data)
+            return Full(handle) if full else handle
+
+        with mock.patch("io.open", on_a_full_disk), \
+                mock.patch("os.path.ismount", lambda p: os.path.realpath(p) == data or ismount(p)), \
+                self.assertRaisesRegex(serato.SendError, f"^The disk “{os.path.basename(data)}” is full"):
+            self.send(self.a)
+
     def test_a_drive_is_away_only_when_its_volume_folder_is_missing(self):
         with mock.patch.object(serato.os.path, "isdir", lambda p: p == "/Volumes/Here"):
             self.assertTrue(serato._drive_away("/Volumes/Gone/Music/a.wav"))

@@ -313,6 +313,13 @@ class Staging(unittest.TestCase):
         self.stage([Track('a', song, title='One', year='0')])
         self.assertEqual(self.rows('select year,name from asset'), [('1999', 'One')])
 
+    def test_a_name_that_is_a_zero_updates_an_existing_entry(self):
+        song = self.song('x.wav')
+        self.add_asset(1, song.lstrip('/'), 'Old')
+        self.change("update asset set artist='Old',album='Old',year='1999',key='8A'")
+        self.stage([Track('a', song, title='0', artist='0', album='0', year='0', key='0')])
+        self.assertEqual(self.rows('select name,artist,album,year,key from asset'), [('0', '0', '0', '1999', '8A')])
+
     def test_two_source_songs_differing_only_in_case_are_one_entry(self):
         changes, state = self.stage_two(self.song('song.mp3'), str(self.tmp / 'SONG.mp3'))
         self.assertEqual(self.rows('select name,file_name from asset'), [('First', 'song.mp3')])

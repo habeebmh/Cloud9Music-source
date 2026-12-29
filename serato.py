@@ -390,7 +390,7 @@ def _send_older(name: str, songs: list[dict], data_dir: Path) -> dict:
             _atomic(pref_f, pref)
             report["added"] += n_added
     finally:
-        (bdir / "manifest.json").write_text(json.dumps(manifest))
+        _atomic(bdir / "manifest.json", json.dumps(manifest).encode())
     return report
 
 
@@ -638,7 +638,7 @@ def send_analysis(items: list[dict], data_dir: Path, hot_cues: bool = True) -> d
                 report["sent"] += 1
     finally:
         if manifest["tags"]:
-            (bdir / "manifest.json").write_text(json.dumps(manifest))
+            _atomic(bdir / "manifest.json", json.dumps(manifest).encode())
             _atomic(sent_f, json.dumps(ours).encode())
         else:                                                    # nothing written: nothing to undo
             shutil.rmtree(bdir, ignore_errors=True)

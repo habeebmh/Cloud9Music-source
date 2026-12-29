@@ -113,7 +113,7 @@ const setTimeout = (f, ms) => timers.push({ f, ms });
 const clearTimeout = (id) => { if (id) timers[id - 1].f = null; };
 
 // The server: what /api/sync/state says, each job's result, and answers to a POST.
-const S = { state: { serato4: true, rekordbox: true, running: [], job: null, last: null, history: [], recovery: [] },
+const S = { state: { serato4: true, rekordbox: true, running: [], job: null, last: null, ended: [], history: [], recovery: [] },
             results: {}, on: {}, calls: [], sent: {}, n: 0 };
 const api = async (path, body) => {
   S.calls.push(body === undefined ? path : [path, body]);
@@ -135,7 +135,7 @@ const tick = async () => {
 };
 const NONE = { source: null, file: null, target: null, selected: null, tags: null, destination_mode: null };
 const REQUEST = { source: "rekordbox", target: "serato", selected: ["o"], tags: true, destination_mode: "replace" };
-// Like the server's: a job says what it was asked for, and the last one that isn't a read is kept.
+// Like the server's: a job says what it was asked for, and the last one of each kind that isn't a read is kept.
 const job = (kind, status, more = {}) => {
   const { id = null, keep_changes, ...body } = S.sent[kind] || (kind === "preview" ? REQUEST : {});
   return { id: `j${++S.n}`, kind, status, message: "", ready: status === "done", stopping: false, sync_id: id,
@@ -144,7 +144,10 @@ const job = (kind, status, more = {}) => {
 };
 const put = (j, result) => {
   S.state.job = j;
-  if (j.kind !== "catalog" && j.status !== "running") S.state.last = j;
+  if (j.kind !== "catalog" && j.status !== "running") {
+    S.state.last = j;
+    S.state.ended = [...S.state.ended.filter((e) => e.kind !== j.kind), j];
+  }
   if (result) S.results[j.id] = j.kind === "preview" ? { selected: j.selected, tags: j.tags, ...result } : result;
 };
 const end = async (kind, result, more) => { put(job(kind, "done", more), result); await tick(); };
@@ -778,6 +781,15 @@ class Jobs(unittest.TestCase):
                             out.review = !!button("Sync to Serato"); out.words = words("sy-out");""")
                 self.assertFalse(r["review"])
                 self.assertEqual("Synced." in r["words"], said)
+
+    def test_a_sync_is_shown_even_when_another_page_finished_a_check_first(self):
+        r = run("""await check(); await press("Sync to Serato"); S.state.history = [past("r1", "complete")];
+                   put(job("apply", "done"), { status: "complete", message: "Synced. Open Serato DJ to see it.",
+                                               summary: SUMMARY, not_transferred: [] });
+                   put(job("preview", "done", { selected: ["x"] }), REPORT({ id: "r2" })); await tick();
+                   out.words = words("sy-out"); out.undo = !!button("Undo"); out.review = !!button("Sync to Serato");""")
+        self.assertIn("Synced. Open Serato DJ to see it.", r["words"])
+        self.assertEqual((r["undo"], r["review"]), (True, False))
 
     def test_a_sync_that_wrote_nothing_keeps_its_review_while_it_runs(self):
         r = run("""await check(); S.state.history = [past("r1", "running")]; await press("Sync to Serato");

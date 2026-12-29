@@ -13,6 +13,7 @@ from .model import Playlist, canonical_date, effective_color_rgb
 from .safety import CratesChanged, SyncError, available, cloud_only
 
 SCHEMA_VERSION=202
+ZERO_IS_EMPTY = ('year', 'track_number', 'part_of_set', 'key')
 ASCII_FOLD = str.maketrans(ascii_uppercase, ascii_lowercase)
 
 
@@ -262,7 +263,7 @@ def stage_library(library, root_copy, state, check_cancel=lambda: None, sync_dat
             if old:
                 if not update_existing:
                     values = {'bpm': values['bpm']} if bpm_missing else {}
-                values={k:v for k,v in values.items() if v not in (None,'',0,'0')}
+                values={k:v for k,v in values.items() if v not in (None,'',0) and not (v=='0' and k in ZERO_IS_EMPTY)}
                 if update_existing: values.update(portable_id=old['portable_id'],file_name=old['file_name'])
                 aid=old['id']
                 differs=any((str(old.get(k))!=str(v)

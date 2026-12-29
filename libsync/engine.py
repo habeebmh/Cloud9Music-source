@@ -167,6 +167,11 @@ def changed_after_sync(path):
     return keepable(f"This song changed after the sync, so it wasn't put back: {path}.")
 
 
+def changed_by_later_sync(path):
+    return keepable(f"A later sync changed this song too, so it wasn't put back: {path}. Undo the later sync first, "
+                    'then use Undo again.')
+
+
 def cannot_write(path):
     """The error for a song that is there but can't be replaced now, or None."""
     try:
@@ -851,10 +856,10 @@ class Engine:
             library = attempt('library', serato, self._database_state, journal, internal, backup_usable)
         if not kept:
             attempt('crates', self._ownership_file, self._check_crate_record, journal, internal)
-        ready = []
+        ready, later = [], self._written_later(job, records)
         for path, record in records:
             check_cancel()
-            tags = attempt('song', record['path'], self._check_record, job, path, record, updates)
+            tags = attempt('song', record['path'], self._check_record, job, path, record, updates, later)
             if tags:
                 ready.append((path, record, *tags))
         # Everything has been checked before the first file changes.
@@ -971,6 +976,41 @@ class Engine:
         except (OSError, ValueError, KeyError, TypeError):
             return []
 
+    def _written_later(self, job, records):
+        """The songs that a later sync wrote and hasn't put back, as (device, inode).
+
+        Such a song can hold the very tags this sync wrote or replaced, but they are the later sync's now.
+        """
+        def reviewed(folder):
+            # Written once, by the review. Two syncs of one song are always applied in the order of their reviews.
+            return (folder / 'internal.json').stat().st_mtime_ns
+
+        def identity(path):
+            stamp = visible_stamp(path)
+            return stamp and (stamp['device'], stamp['inode'])
+
+        def put_back(record):
+            try:
+                return load_json(record)['status'] == 'restored'
+            except (ValueError, KeyError, TypeError):
+                return False
+
+        songs, later = {identity(record['path']) for _, record in records if record['path']} - {None}, set()
+        for journal in (self.state_dir / 'jobs').glob('*/journal.json') if songs else ():
+            other = journal.parent
+            try:
+                if (other == job or load_json(journal)['status'] not in ('complete', 'partly_restored', *UNFINISHED)
+                        or reviewed(other) <= reviewed(job)):
+                    continue
+                for index, entry in enumerate(load_json(other / 'tags.json')):
+                    song, record = identity(entry['path']), other / 'tag-journal' / f'{index:07d}.json'
+                    if song in songs and record.exists() and not put_back(record):
+                        later.add(song)
+            except (OSError, ValueError, KeyError, TypeError):
+                # A damaged record of another sync must not block this Undo.
+                continue
+        return later
+
     def _database_state(self, journal, internal, backup_usable):
         """The library's fingerprint, and whether nothing in it needs putting back."""
         serato = journal['settings']['serato']
@@ -1028,7 +1068,7 @@ class Engine:
             if visible_stamp(song):
                 raise
 
-    def _check_record(self, job, path, record, updates):
+    def _check_record(self, job, path, record, updates, later):
         """The tags to put back and the ones the sync wrote, or None when this song needs nothing."""
         if record['status'] == 'restored':
             return None
@@ -1065,6 +1105,8 @@ class Engine:
             held = held_tags(song)
             if held not in (old, new):
                 raise problem if problem and held is None else changed_after_sync(song)
+            if (stamp['device'], stamp['inode']) in later:
+                raise changed_by_later_sync(song)
             for earlier in (entry['stamp'], record.get('after')):
                 self._tell_left(record, earlier)
             if held == new:

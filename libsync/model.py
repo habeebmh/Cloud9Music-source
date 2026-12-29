@@ -7,7 +7,7 @@ from .safety import SyncError
 
 def grid_problem(text):
     """Why a beat grid can't be used, and how to get a new one."""
-    return f'{str(text).rstrip(".")}. Analyse the song again in rekordbox.'
+    return f'{str(text).rstrip(".")}. Analyze the song again in rekordbox.'
 
 
 def canonical_date(value):
