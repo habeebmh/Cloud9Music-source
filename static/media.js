@@ -19,11 +19,12 @@
         <div class="in-drop">
           <div class="lead">${CLOUD}<span>${esc(opt.dropLabel)}</span>
             <button type="button" class="small" data-choose>Choose files…</button></div>
-          <div class="in-search"><input type="search" placeholder="Search this Mac, your drives and rekordbox" aria-label="Search your music"></div>
+          <div class="in-search"><input type="search" placeholder="Search this Mac, your drives and rekordbox" aria-label="Search your music"
+            role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${opt.tab}-found"></div>
           <div class="hint in-status" aria-live="polite"></div>
         </div>
       </div>
-      <div class="in-results" role="listbox" aria-label="Search results"></div>
+      <div class="in-results" id="${opt.tab}-found" role="listbox" aria-label="Search results"></div>
       <div class="in-picked" aria-label="Files to use"></div>`;
     const st = { picked: new Map(), seq: 0 };
     const links = $("textarea", body), results = $(".in-results", body), picked = $(".in-picked", body);
@@ -47,28 +48,59 @@
       } catch (e) { status.textContent = e.message; }
     };
 
+    // The search is a combobox (WAI-ARIA): the focus stays in the field, and the arrows move a mark through the songs.
+    let found = [], on = -1;
+    const label = (x) => x.artist ? `${x.artist} - ${x.title}` : x.title;
+    const mark = (i) => {
+      on = i;
+      [...results.children].forEach((row, n) => row.setAttribute("aria-selected", n === i));
+      if (i < 0) return q.removeAttribute("aria-activedescendant");
+      q.setAttribute("aria-activedescendant", results.children[i].id);
+      results.children[i].scrollIntoView({ block: "nearest" });
+    };
+    const expand = (open) => { results.hidden = !open; q.setAttribute("aria-expanded", open); mark(-1); };
+    const show = (songs) => {
+      found = songs;
+      results.innerHTML = songs.map((x, i) => `<div class="in-res ${x.playable ? "" : "off"}" id="${opt.tab}-found-${i}" data-i="${i}" role="option"
+            aria-selected="false" ${x.playable ? "" : `aria-disabled="true"`} title="${esc(x.path || "The file isn't on this Mac or a connected drive")}">
+            <span aria-hidden="true">${x.playable ? "＋" : "–"}</span>
+            <span class="nm">${esc(label(x))}</span>
+            <span class="wh">${esc(x.where)}</span></div>`).join("");
+      expand(!!songs.length);
+    };
+    const pick = (i) => {
+      const x = found[i];
+      if (!x.playable) { status.textContent = `“${label(x)}” can't be added: its file isn't on this Mac or a connected drive.`; return; }
+      add([{ path: x.path, label: label(x), title: x.title, artist: x.artist }]);
+      results.children[i].style.opacity = .5;
+      status.textContent = `Added “${label(x)}”.`;
+    };
+    results.onclick = (e) => { const row = e.target.closest(".in-res"); if (row) pick(+row.dataset.i); };
+    q.onblur = () => mark(-1);
+    q.onkeydown = (e) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !found.length) return;
+      const open = !results.hidden, n = found.length;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const down = e.key === "ArrowDown", from = open ? on : -1;
+        if (!open) expand(true);
+        mark(down ? (from + 1) % n : from < 1 ? n - 1 : from - 1);
+      } else if (e.key === "Enter" && open && on >= 0) pick(on);
+      else if (e.key === "Escape" && open) expand(false);
+      else return;
+      e.preventDefault();
+    };
+
     let timer;
     q.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 280); };
     async function search() {
       const term = q.value.trim(), my = ++st.seq;
-      if (!term) { results.innerHTML = ""; status.textContent = ""; return; }
+      if (!term) { show([]); status.textContent = ""; return; }
       try {
         const r = await api("/api/media/search?q=" + encodeURIComponent(term));
         if (my !== st.seq) return;
-        results.innerHTML = r.results.map((x, i) => `<div class="in-res ${x.playable ? "" : "off"}" data-i="${i}" role="option"
-            title="${esc(x.path || "The file isn't on this Mac or a connected drive")}">
-            <span>${x.playable ? "＋" : "–"}</span>
-            <span class="nm">${esc(x.artist ? `${x.artist} - ${x.title}` : x.title)}</span>
-            <span class="wh">${esc(x.where)}</span></div>`).join("")
-          || `<div class="hint in-none">Nothing matches “${esc(term)}”.</div>`;
-        results.onclick = (e) => {
-          const row = e.target.closest(".in-res"); if (!row) return;
-          const x = r.results[+row.dataset.i];
-          if (!x.playable) return;
-          add([{ path: x.path, label: x.artist ? `${x.artist} - ${x.title}` : x.title, title: x.title, artist: x.artist }]);
-          row.style.opacity = .5;
-        };
-        status.textContent = r.indexing ? "Still looking through your drives. Search again in a moment for more." : "";
+        show(r.results);
+        status.textContent = [!r.results.length && `Nothing matches “${term}”.`,
+          r.indexing && "Still looking through your drives. Search again in a moment for more."].filter(Boolean).join(" ");
       } catch (e) { status.textContent = e.message; }
     }
 
@@ -77,7 +109,7 @@
       links: () => links.value.split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//i.test(u)),
       files: () => [...st.picked.values()],
       add,
-      clear: () => { links.value = ""; st.picked.clear(); renderPicked(); results.innerHTML = ""; q.value = ""; status.textContent = ""; },
+      clear: () => { links.value = ""; st.picked.clear(); renderPicked(); show([]); q.value = ""; status.textContent = ""; },
       status: (t) => { status.textContent = t; },
     };
     intakes.push(ctl);

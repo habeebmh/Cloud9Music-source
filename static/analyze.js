@@ -245,7 +245,7 @@
     const notes = (t.grid_notes || []).map((n) => `<div class="gnote">${esc(n)}</div>`).join("");
     const st = t.status === "done" ? (t.cached ? "Done before" : "Done") : STATUS[t.status] || t.status;
     const play = t.status === "done" ? `<button class="an-play" data-act="play" data-i="${t.i}" title="Play and see the grid" aria-label="Play ${esc(t.title)}">▶</button>` : "";
-    return `<tr>
+    return `<tr data-k="${t.i}">
       <td class="num ta">${play || t.i + 1}</td>
       <td><div>${esc(t.title)}</div><div class="ta">${esc(t.artist || "")}</div></td>
       <td class="num">${bpmCell(t)}</td>
@@ -296,7 +296,7 @@
         <button class="link" data-act="undo-serato">Undo</button></div>
       ${sSkip.length ? `<details class="an-missing"><summary>${sSkip.length} track${sSkip.length === 1 ? "" : "s"} not sent to Serato</summary>
         <ul>${sSkip.slice(0, 300).map((s) => `<li>${esc(s.title)}: ${esc(s.why)}</li>`).join("")}</ul></details>` : ""}` : "";
-    return `<div class="card an-batch" data-batch="${b.id}">
+    return `<div class="card an-batch" data-batch="${b.id}" data-k="${b.id}" role="group" aria-label="${esc(b.name)}">
       <div class="an-head"><h3>${esc(b.name)}</h3>${b.source.label !== b.name ? `<span class="src">${esc(b.source.label)}</span>` : ""}
         <span class="spacer"></span>
         ${running ? `<button class="small" data-act="cancel">Cancel</button>` : `<button class="link" data-act="remove">Remove from list</button>`}
@@ -348,12 +348,12 @@
         }
       }
     }
-    $("#an-batches").innerHTML = d.batches.map(batchHTML).join("");
+    redraw($("#an-batches"), d.batches.map(batchHTML).join(""));
     if (d.busy && !$("#tab-analyze").hidden) A.pollT = setTimeout(loadBatches, 1200);
   }
   $("#an-batches").addEventListener("click", async (ev) => {
     const btn = ev.target.closest("[data-act]"), card = ev.target.closest("[data-batch]");
-    if (!btn || !card) return;
+    if (!btn || !card || isBusy(btn)) return;
     const id = card.dataset.batch, act = btn.dataset.act;
     const say = (text, bad) => { A.note[id] = { text, bad }; };       // said on the card, not in a pop-up
     if (act !== "toggle") delete A.note[id];
@@ -370,7 +370,7 @@
         if (!confirm(`Send these grids, phrases, ${cuesOn ? "hot cues, " : ""}BPM and key straight into your rekordbox library?\n\n`
             + (cuesOn ? "Hot cues only go on empty pads: a pad that already holds one of your cues keeps yours.\n\n" : "")
             + "rekordbox must be closed while this runs. A backup is made first, and Undo puts it back.")) return;
-        btn.disabled = true; btn.textContent = "Sending…";
+        busy(btn); btn.textContent = "Sending…";
         const r = await api(`/api/grid/batch/${id}/send-rekordbox`, {});
         delete A.full[id];
         if (!r.sent) say("Nothing was sent. " + (r.skipped && r.skipped.length ? r.skipped.slice(0, 3).map((s) => `${s.title}: ${s.why}`).join("; ") + (r.skipped.length > 3 ? `; and ${r.skipped.length - 3} more.` : ".") : ""), true);
@@ -381,7 +381,7 @@
             + "Serato keeps these inside the music files' tags, so the app writes them there. The audio isn't touched.\n\n"
             + (cuesOn ? "Your own cues and loops in Serato stay: the app's only go on empty pads, and never within a bar of yours.\n\n" : "")
             + "Serato DJ must be closed while this runs. The old tags are backed up first, and Undo puts them back.")) return;
-        btn.disabled = true; btn.textContent = "Sending…";
+        busy(btn); btn.textContent = "Sending…";
         const r = await api(`/api/grid/batch/${id}/send-serato`, {});
         delete A.full[id];
         if (!r.sent) say("Nothing was sent to Serato. " + (r.skipped || []).slice(0, 3).map((s) => `${s.title}: ${s.why}`).join("; "), true);
@@ -398,10 +398,10 @@
         await api("/api/grid/rekordbox/undo", {}); delete A.full[id];
         say("Undone. rekordbox's library is back to how it was before that send.");
       }
-      else if (act === "export") { btn.disabled = true; await api(`/api/grid/batch/${id}/export`, {}); delete A.full[id]; }
+      else if (act === "export") { busy(btn); await api(`/api/grid/batch/${id}/export`, {}); delete A.full[id]; }
       else if (act === "tags") {
         if (!confirm("Write the analyzed BPM and key into these files' tags? This changes the files (not the audio). Cloud9Music's values replace any BPM or key the files already have. This can't be undone.")) return;
-        btn.disabled = true; await api(`/api/grid/batch/${id}/write-tags`, {}); delete A.full[id];
+        busy(btn); await api(`/api/grid/batch/${id}/write-tags`, {}); delete A.full[id];
       }
       else if (act === "reveal") { await api("/api/grid/reveal", { path: btn.dataset.path }); return; }
     } catch (e) { say(e.message, true); }

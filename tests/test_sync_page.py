@@ -1014,6 +1014,7 @@ const el = () => ({ value: "", options: [], dataset: {}, on: {}, innerHTML: "",
 const $ = (s) => els[s] ||= el();
 const document = { querySelector: $, querySelectorAll: () => [], addEventListener() {} };
 const window = {}, GridPlayer = {}, confirm = () => true, esc = (s) => String(s);
+const redraw = (list, html) => { list.innerHTML = html; }, busy = () => {}, isBusy = () => false;   // downloader.js
 const batch = { id: "b", name: "Set", status: "done", counts: {}, options: {}, source: { label: "Set" } };
 let undo;
 const api = async (path) => {

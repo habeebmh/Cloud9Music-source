@@ -14,6 +14,43 @@ const GROUPS = [
   ["search", "Store searches", ""],
   ["link", "Other links", ""],
 ];
+// Lists that redraw while work runs (here and in Analyze). Only what changed is touched, so the focus, selected text and
+// opened details stay. An item carries data-k. When the focused button goes, its item takes the focus, or the nearest
+// item left: never another button, so a second Return can't press something you didn't choose.
+const sameNode = (a, b) => a.nodeName === b.nodeName && (a.nodeType !== 1 || (a.dataset.k === b.dataset.k
+  && (a.nodeName === "BUTTON" ? JSON.stringify({ ...a.dataset }) === JSON.stringify({ ...b.dataset })
+    : a.nodeName === "A" ? a.getAttribute("href") === b.getAttribute("href")
+    : (a.getAttribute("class") || "").split(" ")[0] === (b.getAttribute("class") || "").split(" ")[0])));
+const KEPT = ["open", "tabindex"];      // set by the person or by redraw, never by the new markup
+function patch(old, now) {
+  let at = old.firstChild;
+  for (const n of [...now.childNodes]) {
+    let o = at;
+    while (o && !sameNode(o, n)) o = n.nodeType === 1 ? o.nextSibling : null;   // text only pairs with what is right here
+    if (!o) { old.insertBefore(n, at); continue; }
+    while (at !== o) { const gone = at; at = at.nextSibling; gone.remove(); }
+    at = o.nextSibling;
+    if (o.nodeType !== 1) { if (o.data !== n.data) o.data = n.data; continue; }
+    for (const { name } of [...o.attributes]) if (!n.hasAttribute(name) && !KEPT.includes(name)) o.removeAttribute(name);
+    for (const { name, value } of [...n.attributes]) if (o.getAttribute(name) !== value && !KEPT.includes(name)) o.setAttribute(name, value);
+    patch(o, n);
+  }
+  while (at) { const gone = at; at = at.nextSibling; gone.remove(); }
+}
+function land(el) { el.tabIndex = -1; el.focus({ preventScroll: true }); }
+function redraw(list, html) {
+  const had = document.activeElement, held = list.contains(had);
+  const items = held ? [...list.querySelectorAll("[data-k]")] : [], i = items.indexOf(had.closest("[data-k]"));
+  const next = document.createElement("template");
+  next.innerHTML = html;
+  patch(list, next.content);
+  if (!held || (list.contains(had) && !had.disabled)) return;
+  land([...items.slice(Math.max(i, 0)), ...items.slice(0, Math.max(i, 0)).reverse()].find((x) => x.isConnected) || list);
+}
+// A button at work: looks off and does nothing, but keeps the focus, which disabled would drop.
+const busy = (b) => b.setAttribute("aria-disabled", "true");
+const isBusy = (b) => b.getAttribute("aria-disabled") === "true";
+
 const openWhere = new Set();   // keep "where to get it" lists open across refreshes
 let lastJSON = "";
 
@@ -80,7 +117,7 @@ function trackHTML(t, fmt) {
                 : ["queued", "starting", "downloading", "waiting", "searching"].includes(t.status)
                   ? ` <button class="link" data-cancel-track="${t.id}" title="Stop this song. Songs already finished stay.">Cancel</button>`
                 : (["done","skipped"].includes(t.status) && t.file) ? ` <button class="link" data-reveal="${esc(t.file)}">Show in Finder</button>` : "";
-  return `<div class="track">
+  return `<div class="track" data-k="${t.id}" role="group" aria-label="${esc(t.title)}">
     <div class="t-title" title="${esc(t.url)}">${esc(t.title)}${tier}${src}</div>
     <div class="t-meta ${t.status}">${esc(meta)}${actions}</div>
     ${metaHTML(t)}
@@ -95,7 +132,7 @@ const MISSED = ["error", "locked"];
 
 // A card in the "Didn't download" column.
 function missHTML(t, jobTitle) {
-  return `<div class="miss ${t.status}">
+  return `<div class="miss ${t.status}" data-k="${t.id}" role="group" aria-label="${esc(t.title)}">
     <div class="m-title" title="${esc(t.title)}">${esc(t.title)}</div>
     <div class="t-meta ${t.status}">${t.status === "locked" ? "Locked" : "Failed"}
       <button class="link" data-retry="${t.id}">Retry</button></div>
@@ -109,7 +146,7 @@ function missHTML(t, jobTitle) {
 
 // A link that couldn't be read at all (deleted, private, typo...).
 function jobMissHTML(j) {
-  return `<div class="miss error">
+  return `<div class="miss error" data-k="${j.id}" role="group" aria-label="${esc(j.title)}">
     <div class="m-title" title="${esc(j.url)}">${esc(j.title)}</div>
     <div class="t-meta error">Failed
       <button class="link" data-retry="${j.id}">Retry</button></div>
@@ -164,7 +201,7 @@ function render(data) {
       : j.status === "cancelled" ? `Cancelled · ${done}/${n} done` : `${done}/${n} done`;
     const cancel = j.status === "resolving" || (j.kind === "playlist" && j.status === "downloading")
       ? `<button class="link" data-cancel="${j.id}" title="Stops this download. Songs already finished stay.">Cancel</button>` : "";
-    return `<div class="card job">
+    return `<div class="card job" data-k="${j.id}" role="group" aria-label="${esc(j.title)}">
       <div class="job-head">
         <div class="job-title">${esc(j.kind === "playlist" ? "▤ " + j.title : j.title)}</div>
         ${cancel}<span class="pill ${j.status === "done" ? "done" : ""}">${pill}</span>
@@ -175,9 +212,10 @@ function render(data) {
   }).join("");
   $("#ok-count").textContent = ok;
   $("#miss-count").textContent = missed.length;
+  redraw($("#jobs"), left || '<div class="empty">No downloads yet.</div>');
+  redraw($("#missed"), missed.join("") || `<div class="empty">${ok ? "Nothing here. Every track downloaded." : "Songs that couldn't download show up here."}</div>`);
+  if (!missed.length && document.activeElement === $("#retry-all")) land($("#missed"));
   $("#retry-all").style.display = missed.length ? "" : "none";
-  $("#jobs").innerHTML = left || '<div class="empty">No downloads yet.</div>';
-  $("#missed").innerHTML = missed.join("") || `<div class="empty">${ok ? "Nothing here. Every track downloaded." : "Songs that couldn't download show up here."}</div>`;
 }
 
 async function poll() {
@@ -212,10 +250,11 @@ $("#update").onclick = async () => {
   $("#update").textContent = "Update downloader";
 };
 const onClick = (e) => {
+  if (isBusy(e.target)) return;
   const r = e.target.dataset.retry, f = e.target.dataset.reveal, c = e.target.dataset.copy, x = e.target.dataset.cancel;
-  if (x) { e.target.disabled = true; api("/api/cancel/" + x, {}).catch((err) => { say(err.message); }); }
+  if (x) { busy(e.target); api("/api/cancel/" + x, {}).catch((err) => { say(err.message); }); }
   const xt = e.target.dataset.cancelTrack;
-  if (xt) { e.target.disabled = true; api("/api/cancel-track/" + xt, {}).catch((err) => { say(err.message); }); }
+  if (xt) { busy(e.target); api("/api/cancel-track/" + xt, {}).catch((err) => { say(err.message); }); }
   if (c) api("/api/copy", { text: c }).then(() => {
     e.target.textContent = "Copied"; setTimeout(() => { e.target.textContent = "Copy"; }, 1500);
   });

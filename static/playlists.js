@@ -742,6 +742,7 @@
         <button id="s-again">Rebuild</button>
         <button class="primary" id="s-export">Export rekordbox playlist</button>
         <button id="s-serato" title="A crate in Serato DJ, in this order (quit Serato first)">Send to Serato</button></div>
+      <div id="s-out" role="status" aria-atomic="false"></div>
       <div class="stats">
         <span title="The time you'll play, counting only the part of each song you use">Length <b>${fmtLen(r.total)}</b> ${inWindow ? "✓" : `<span class="warnx">(target ${s.target_min}–${s.target_max} min)</span>`}${
           st.music && st.music > r.total + 60 ? ` <span class="ta">from ${fmtLen(st.music)} of music</span>` : ""}</span>
@@ -783,7 +784,7 @@
         P.note.uid && P.view === "table" ? ` <button class="link" data-show="${esc(P.note.uid)}">Show it</button>` : ""}</div>` : ""}
       <div id="s-now" class="nowplay" hidden></div>
       ${P.view === "journey" ? journeyHTML() : `
-      <table class="tl set"><thead><tr><th></th><th>#</th><th>Start</th><th>Track</th><th></th><th>BPM</th><th>Key</th><th>Energy</th><th class="t-genre">Genre</th><th>Mix in</th><th class="why">Why it's here</th><th></th></tr></thead><tbody>
+      <table class="tl set"><thead><tr><th></th><th>#</th><th>Start</th><th>Track</th><th></th><th>BPM</th><th>Key</th><th>Energy</th><th class="t-genre">Genre</th><th class="tr">Mix in</th><th class="why">Why it's here</th><th></th></tr></thead><tbody>
       ${r.tracks.map((t, i) => `<tr data-uid="${esc(t.uid)}">
         <td class="grip-cell"><button class="grip" data-grip="${esc(t.uid)}" title="Drag to move (or use the ↑ ↓ keys)" aria-label="Move ${esc(t.title)}">⋮⋮</button></td>
         <td class="num ta">${i + 1}</td><td class="num ta">${fmtTime(t.start)}</td>
@@ -791,7 +792,9 @@
             ${t.on_disk ? (t.moved ? `<div class="ta" title="${esc(t.found_path)}">File moved; found it at its new location</div>` : "")
               : t.incomplete ? `<div class="warnx" title="${esc(t.found_path || t.path)}">File is cut off (an incomplete copy); copy it again</div>`
               : t.cloud_only ? `<div class="warnx" title="${esc(t.found_path || t.path)}">Only in the cloud. Make it available offline, then press Refresh</div>`
-              : '<div class="warnx">File not found on this Mac or connected drives</div>'}</td>
+              : '<div class="warnx">File not found on this Mac or connected drives</div>'}
+            <div class="ta t-mix">${t.transition ? `Mix in: ${esc(t.transition)}` : "Opener"}</div>
+            <div class="ta t-why">${esc([t.genre, ...(t.why || [])].filter(Boolean).join(" · "))}</div></td>
         <td><span class="src ${t.origin || t.source}">${fromTxt(t)}</span></td>
         <td class="num">${bpmOf(t)}</td><td class="nw">${keyCell(t)}</td>
         <td class="nw">${ebar(t.energy)}${t.energy_estimated ? '<span class="ta" title="Estimated from BPM and playlist names"> est.</span>' : ""}</td>
@@ -799,7 +802,7 @@
         <td class="tr ${t.transition && t.transition.includes("✓") ? "ok" : ""}">${esc(t.transition || "Opener")}</td>
         <td class="why">${esc((t.why || []).join(" · "))}</td>
         <td><button class="link bare" data-drop="${esc(t.uid)}" title="Remove from the set (Rebuild won't bring it back)" aria-label="Remove ${esc(t.title)} from the set">✕</button></td></tr>${gapRow(t.uid)}`).join("")}
-      </tbody></table>`}<div id="s-out"></div></div>`;
+      </tbody></table>`}</div>`;
     showNow();
     renderFound();
     $("#s-add").onclick = () => { P.adding = !P.adding; P.note = null; renderSet(); (P.adding ? $("#s-addq") : $("#s-add")).focus(); };
@@ -814,7 +817,8 @@
     $("#s-serato").onclick = () => sendSerato({ name: $("#s-name").value, uids: P.set.tracks.map((t) => t.uid) }, $("#s-out"));
     $("#s-export").onclick = async () => {
       const res = await api("/api/sets/export", { name: $("#s-name").value, uids: P.set.tracks.map((t) => t.uid),
-                                                   history_key: P.set.history_key });
+                                                   history_key: P.set.history_key })
+        .catch((e) => ({ error: `Couldn't export this set: ${e.message}` }));
       showExported(res, $("#s-out"), true);
     };
   }
