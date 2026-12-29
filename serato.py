@@ -27,6 +27,7 @@ from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 import faults
+import filefinder
 from libsync.engine import UNFINISHED, Engine, Settings, load_json
 from libsync.safety import SyncError, disk_full, plain_error, running_dj_apps
 from libsync.serato_library import default_path
@@ -138,6 +139,7 @@ def _track(path: str, rel: str, meta: dict) -> bytes:
     meta = dict(meta)
     try:                                                     # exact length, bitrate, sample rate, year: from the file
         import mutagen
+        filefinder.must_be_here(path)
         mf = mutagen.File(path, easy=True)
         info = getattr(mf, "info", None)
         if info and getattr(info, "length", None):
@@ -313,18 +315,34 @@ def _undo_serato4(m: dict, bdir: Path, data_dir: Path) -> dict:
 @_plain_errors()
 def send_crate(name: str, songs: list[dict], data_dir: Path) -> dict:
     """songs: [{path, title, artist, genre, bpm, key, duration}]. One crate, in Serato DJ 4's library if
-    there is one, else in each drive's older library."""
+    there is one, else in each drive's older library. A song whose file could be another one is left out, since the
+    crate would list that file under this song's name."""
     if not name.strip():
         raise SendError("This set needs a name. Type one, then send it to Serato again.")
     if running():
         raise SendError("Serato DJ is open. Quit it first: it rewrites its library when it closes.")
-    if os.path.lexists(LIBRARY4):                            # a link to a drive that is away is still Serato DJ 4
-        return _send_serato4(name.strip(), songs, data_dir)
+    whys = [_not_the_song(s) for s in songs]
+    left_out = [{"title": _title(s), "why": why} for s, why in zip(songs, whys) if why]
+    songs = [s for s, why in zip(songs, whys) if not why]
+    if left_out and not songs:
+        raise SendError("None of these songs were sent: " + "; ".join(dict.fromkeys(s["why"] for s in left_out)) + ".")
+    send = _send_serato4 if os.path.lexists(LIBRARY4) else _send_older    # a link to a drive that is away counts too
+    report = send(name.strip(), songs, data_dir)
+    report["skipped"] = left_out + report["skipped"]
+    report["missing"] = [s["title"] for s in left_out] + report["missing"]
+    return report
+
+
+def _not_the_song(song: dict) -> str:
+    return filefinder.UNCLEAR if song.get("unclear") else filefinder.MAYBE_ANOTHER if filefinder.maybe_another(song) else ""
+
+
+def _send_older(name: str, songs: list[dict], data_dir: Path) -> dict:
     groups: dict[Path, list[tuple[str, dict]]] = {}
     missing = []
     for s in songs:
         p = s.get("path")
-        if not p or not os.path.isfile(p):
+        if not filefinder.usable(p):
             missing.append(_title(s))
             continue
         root, rel = library_for(p)
@@ -421,6 +439,8 @@ def _not_restored(reasons: dict[str, str], restored: int) -> str:
     said = f"Undo restored {restored} of {restored + len(reasons)} files."
     for reason, before, after in (
             ("blocked", "It couldn't restore", "Make them writable or connect their drive, then use Undo again."),
+            ("cloud", "These songs are only in the cloud, so they weren't touched",
+             "Download them to this Mac, then use Undo again."),
             ("damaged", "These files are damaged", "Put a good copy in the same place or delete the damaged file, then "
                                                    "use Undo again."),
             ("changed", "These songs changed after the send, so they stay as they are now",
@@ -429,7 +449,7 @@ def _not_restored(reasons: dict[str, str], restored: int) -> str:
         names = ", ".join(os.path.basename(p) for p, why in reasons.items() if why == reason)
         if names:
             said += f" {before}: {names}. {after}"
-    for full in sorted(set(reasons.values()) - {"blocked", "damaged", "changed"}):
+    for full in sorted(set(reasons.values()) - {"blocked", "damaged", "changed", "cloud"}):
         said += f" {full.replace('try again', 'use Undo again')}"
     return said
 
@@ -599,7 +619,7 @@ def send_analysis(items: list[dict], data_dir: Path, hot_cues: bool = True) -> d
         for it in items:
             path = it.get("path")
             label = it.get("title") or Path(path or "?").stem
-            if not path or not os.path.isfile(path):
+            if not filefinder.usable(path):
                 why = "the file isn't on this Mac or a connected drive"
             elif Path(path).suffix.lower() not in (".mp3", ".wav", ".aif", ".aiff"):
                 why = "Serato tags for this file type aren't supported yet"
@@ -627,7 +647,7 @@ def send_analysis(items: list[dict], data_dir: Path, hot_cues: bool = True) -> d
 
 def _undo_analysis(m: dict, data_dir: Path) -> tuple[dict[str, str], int]:
     """Restore each file's tags: (why each of the others wasn't, files restored). The reason is "changed", "blocked",
-    "damaged", or the sentence that names a full disk."""
+    "damaged", "cloud", or the sentence that names a full disk."""
     import mutagen
     from mutagen.id3 import GEOB, TBPM, TCON, TKEY
     sent_f, sent_before = data_dir / "sent-serato.json", m.get("sent_before") or {}
@@ -635,7 +655,11 @@ def _undo_analysis(m: dict, data_dir: Path) -> tuple[dict[str, str], int]:
     left, restored = {}, 0
     for path, saved in m["tags"].items():
         try:
-            before, f = os.stat(path), mutagen.File(path)
+            before = os.stat(path)
+            if filefinder.cloud_only(before):
+                left[path] = "cloud"
+                continue
+            f = mutagen.File(path)
             if f.tags is None:
                 f.add_tags()
             held = _held(f)

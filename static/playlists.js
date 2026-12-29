@@ -788,8 +788,9 @@
         <td class="grip-cell"><button class="grip" data-grip="${esc(t.uid)}" title="Drag to move (or use the ↑ ↓ keys)" aria-label="Move ${esc(t.title)}">⋮⋮</button></td>
         <td class="num ta">${i + 1}</td><td class="num ta">${fmtTime(t.start)}</td>
         <td><div class="tt">${playBtn(t)}${esc(t.title)}</div><div class="ta">${esc(t.artist || "")} · ${playedOf(t)}</div>
-            ${t.on_disk ? (t.found_path ? `<div class="ta" title="${esc(t.found_path)}">File moved; found it at its new location</div>` : "")
+            ${t.on_disk ? (t.moved ? `<div class="ta" title="${esc(t.found_path)}">File moved; found it at its new location</div>` : "")
               : t.incomplete ? `<div class="warnx" title="${esc(t.found_path || t.path)}">File is cut off (an incomplete copy); copy it again</div>`
+              : t.cloud_only ? `<div class="warnx" title="${esc(t.found_path || t.path)}">Only in the cloud. Make it available offline, then press Refresh</div>`
               : '<div class="warnx">File not found on this Mac or connected drives</div>'}</td>
         <td><span class="src ${t.origin || t.source}">${fromTxt(t)}</span></td>
         <td class="num">${bpmOf(t)}</td><td class="nw">${keyCell(t)}</td>

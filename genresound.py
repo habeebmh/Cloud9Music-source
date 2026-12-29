@@ -15,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
+import filefinder
+
 SR = 32000
 EXCERPT = 10.0
 _LOCK = threading.Lock()
@@ -99,6 +101,7 @@ def _excerpts(path: str, ffmpeg: str, duration: float | None, n: int = 3) -> np.
     starts = [d * f for f in (0.3, 0.5, 0.7)][:n] if d > 60 else [max(0.0, d / 2 - EXCERPT / 2)]
     out = []
     for s in starts:
+        filefinder.must_be_here(path)
         raw = subprocess.run([ffmpeg, "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-ss", f"{s:.2f}",
                               "-i", "file:" + path, "-t", str(EXCERPT),
                               "-vn", "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"], capture_output=True).stdout

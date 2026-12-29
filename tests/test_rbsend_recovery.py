@@ -102,7 +102,8 @@ class Recovery(unittest.TestCase):
         self.ext.write_bytes(rbsend.write_anlz(header, [["PSSI", rbsend.build_pssi([(1, 1)], 8)]]))
         self.dat_before, self.ext_before = self.dat.read_bytes(), self.ext.read_bytes()
         content = SimpleNamespace(ID="1", rb_local_deleted=0, AnalysisDataPath="/anlz/ANLZ0000.DAT", BPM=0,
-                                  KeyID=None, AnalysisUpdated="0", CueUpdated="0", UUID="c", Title="t", ArtistID="a")
+                                  KeyID=None, AnalysisUpdated="0", CueUpdated="0", UUID="c", Title="t", ArtistID="a",
+                                  FolderPath="/nowhere/t.mp3", FileSize=1, ServiceID=0, rb_LocalFolderPath=None, OrgFolderPath=None)
         database = mock.patch.object(rbdb, "MasterDatabase", lambda path, db_dir: _FakeDatabase(path, content))
         database.start()
         self.addCleanup(database.stop)

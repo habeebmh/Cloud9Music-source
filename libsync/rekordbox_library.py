@@ -281,11 +281,41 @@ def _placeholder_message(path):
     return f'In the cloud, not on this Mac. Make this file available offline, then check again: {path}'
 
 
+def recorded_paths(row):
+    """Where rekordbox says a song's file is, the likeliest first."""
+    return [row[k] for k in ('rb_LocalFolderPath','FolderPath','OrgFolderPath') if row.get(k)]
+
+
+def dropbox_places(row, roots):
+    """The places in Dropbox to look when no recorded path is there, as (Dropbox folder, path inside it)."""
+    places = []
+    old_root = Path.home() / 'Dropbox'
+    for value in recorded_paths(row):
+        path = Path(value)
+        if path.is_relative_to(old_root):
+            places.extend((root, path.relative_to(old_root)) for root in roots if root != old_root)
+
+    # rekordbox's Dropbox service stores paths relative to its sync folder, with a leading slash.
+    if row.get('ServiceID') == 2 and row.get('FolderPath'):
+        relative = Path(row['FolderPath'].lstrip('/'))
+        if relative.parts and '..' not in relative.parts:
+            for root in roots:
+                places.extend(((root, relative), (root, Path('rekordbox') / relative)))
+    return places
+
+
+def rekordbox_copy(found):
+    """Of equally good files in one Dropbox ({file: path inside it}), the one in rekordbox's own folder, when
+    every other is that same path outside it. Otherwise None."""
+    managed = [path for path, relative in found.items() if relative.parts[0] == 'rekordbox']
+    plain = {relative for path, relative in found.items() if path not in managed}
+    if len(managed) == 1 and plain == {found[managed[0]].relative_to('rekordbox')}:
+        return managed[0]
+
+
 def classify_music(row, cloud_roots=None, warn=None):
     roots = dropbox_roots() if cloud_roots is None else cloud_roots
-    candidates=[row.get(k) for k in ('rb_LocalFolderPath','FolderPath','OrgFolderPath') if row.get(k)]
-    paths = []
-    old_root = Path.home() / 'Dropbox'
+    candidates = recorded_paths(row)
     for value in candidates:
         path = Path(value)
         if path.is_absolute() and available(path):
@@ -294,17 +324,8 @@ def classify_music(row, cloud_roots=None, warn=None):
             if placeholder and warn: warn('cloud_placeholder', _placeholder_message(path))
             state = 'not_downloaded' if placeholder else 'dropbox' if row.get('ServiceID') == 2 else 'local'
             return str(path.resolve()), state
-        if path.is_relative_to(old_root):
-            paths.extend((root, path.relative_to(old_root)) for root in roots if root != old_root)
-
-    # rekordbox's Dropbox service stores paths relative to its sync folder, with a leading slash.
-    if row.get('ServiceID') == 2 and row.get('FolderPath'):
-        relative = Path(row['FolderPath'].lstrip('/'))
-        if relative.parts and '..' not in relative.parts:
-            for root in roots:
-                paths.extend(((root, relative), (root, Path('rekordbox') / relative)))
     matches, placeholders = {}, []
-    for root, relative in paths:
+    for root, relative in dropbox_places(row, roots):
         candidate = root / relative
         try:
             if not candidate.is_file():
@@ -320,11 +341,8 @@ def classify_music(row, cloud_roots=None, warn=None):
     if len(matches) > 1:
         sized = {path: found for path, found in matches.items() if found[2] == row.get('FileSize')}
         if len(sized) > 1 and len({found[0] for found in sized.values()}) == 1:
-            managed = {path: found for path, found in sized.items()
-                       if found[1].parts[0] == 'rekordbox'}
-            plain = {found[1] for path, found in sized.items() if path not in managed}
-            if len(managed) == 1 and plain == {next(iter(managed.values()))[1].relative_to('rekordbox')}:
-                sized = managed
+            managed = rekordbox_copy({path: found[1] for path, found in sized.items()})
+            if managed: sized = {managed: sized[managed]}
         if len(sized) == 1: matches = sized
     if len(matches) == 1:
         path, (_, _, size) = next(iter(matches.items()))

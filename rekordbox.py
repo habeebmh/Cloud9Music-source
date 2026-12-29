@@ -2,7 +2,8 @@
 
 Two ways to read the library:
 - LiveLibrary: rekordbox's own database (master.db), found through rekordbox's settings, so it
-  follows the library wherever rekordbox keeps it (e.g. on an external drive). The database is
+  follows the library wherever rekordbox keeps it (e.g. on an external drive). `filefinder.relocate` then says
+  which songs are on this Mac: a Dropbox song's `path` is not where its file is. The database is
   encrypted; it's opened with the key from the open-source pyrekordbox project, always from a
   read-only copy, so rekordbox's files are never touched. Refreshes whenever rekordbox saves.
 - Library: an XML export (File → Export Collection in xml format), used as a fallback.
@@ -19,6 +20,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import filefinder
 from analysis import camelot_to_key, display_genre, norm_genre, to_camelot
 
 
@@ -292,11 +294,13 @@ class LiveLibrary:
         now = time.time()
         return now - m > 3 and now - self.loaded_at > 30
 
-    def load(self, path: str) -> dict:
+    def load(self, path: str, place=lambda tracks: None) -> dict:
+        """`place(tracks)` finds the songs' files. It runs before other pages can see the new tracks."""
         src = Path(path)
         if not src.is_file():
             raise FileNotFoundError(path)
         if self.path == str(src) and self.mtime == _db_mtime(src):
+            place(self.tracks)
             return self.info
         # Copy the database (+ its write-ahead log) so rekordbox's files are never opened by us.
         # If rekordbox saved while we were copying, copy again so the snapshot is consistent.
@@ -320,9 +324,12 @@ class LiveLibrary:
         con = sqlcipher.connect(str(copy))
         try:
             con.execute(f"PRAGMA key='{rbdb.deobfuscate(rbdb.BLOB)}'")
-            rows = con.execute("""
+            columns = {r[1] for r in con.execute("PRAGMA table_info(djmdContent)")}      # not in every version
+            local, org = (f"c.{n}" if n in columns else "NULL" for n in ("rb_LocalFolderPath", "OrgFolderPath"))
+            rows = con.execute(f"""
                 SELECT c.ID, c.Title, a.Name, g.Name, k.ScaleName, l.Name, c.BPM, c.Length, c.FolderPath,
-                       c.FileSize, c.Rating, c.DJPlayCount, c.created_at, c.Commnt, c.ReleaseYear
+                       c.FileSize, c.Rating, c.DJPlayCount, c.created_at, c.Commnt, c.ReleaseYear, c.ServiceID,
+                       {local}, {org}
                 FROM djmdContent c
                 LEFT JOIN djmdArtist a ON a.ID = c.ArtistID LEFT JOIN djmdGenre g ON g.ID = c.GenreID
                 LEFT JOIN djmdKey k ON k.ID = c.KeyID LEFT JOIN djmdLabel l ON l.ID = c.LabelID
@@ -349,7 +356,7 @@ class LiveLibrary:
 
         tracks, by_id = [], {}
         for (cid, title, artist, genre, key, label, bpm, length, fpath, size, rating, plays, added,
-             comment, year) in rows:
+             comment, year, service, local_path, org_path) in rows:
             if not fpath or not fpath.startswith("/") or "/rekordbox/Sampler/" in fpath or (length or 0) < 30:
                 continue                      # skip sampler one-shots and streaming / non-file entries
             bpm = (bpm or 0) / 100 or None
@@ -357,13 +364,13 @@ class LiveLibrary:
                 "id": str(cid), "title": title or Path(fpath).stem, "artist": artist or "",
                 "genre": display_genre(genre) if norm_genre(genre) else None,
                 "bpm": round(bpm, 1) if bpm else None, **_key_fields(key),
-                "duration": float(length or 0) or None, "path": fpath, "size": size,
+                "duration": float(length or 0) or None, "path": fpath, "size": size, "service": service,
+                "local_path": local_path, "org_path": org_path,
                 "added": added, "rating": int(rating or 0), "comments": comment or "", "label": label or "",
                 "year": str(year or ""), "playcount": int(plays or 0), "source": "rekordbox",
             }
             m = re.search(r"energy\s*(\d{1,2})", row["comments"], re.I)
             row["energy"] = float(m.group(1)) if m else None
-            row["on_disk"] = os.path.exists(fpath)
             tracks.append(row)
             by_id[row["id"]] = row
         members: dict[str, list[str]] = {}
@@ -392,6 +399,7 @@ class LiveLibrary:
                                           "may differ a little from rekordbox's list.")
             raw.append(node)
         nodes = _tree_nodes(raw)
+        place(tracks)
         self.path, self.mtime, self.loaded_at = str(src), mtime, time.time()
         self.tracks, self.by_id = tracks, by_id
         self.cues = {k: sorted(set(v)) for k, v in cues.items() if k in by_id}
@@ -399,7 +407,7 @@ class LiveLibrary:
         self.playlists = [{"id": n["id"], "name": n["name"], "path": n["path"], "track_ids": n["track_ids"]}
                           for n in nodes if n["kind"] == "playlist" and n["track_ids"]]
         self.info = {"path": str(src), "exported": mtime, "tracks": len(tracks), "playlists": len(self.playlists),
-                     "on_disk": sum(1 for t in tracks if t["on_disk"]), "version": None}
+                     "version": None}
         return self.info
 
 
@@ -422,11 +430,13 @@ class Library:
         self.nodes: list[dict] = []       # the whole playlist tree, folders included
         self.info: dict = {}
 
-    def load(self, path: str) -> dict:
+    def load(self, path: str, place=lambda tracks: None) -> dict:
+        """`place(tracks)` finds the songs' files. It runs before other pages can see the new tracks."""
         p = Path(path)
         if not p.is_file():
             raise FileNotFoundError(path)
         if self.path == str(p) and self.mtime == p.stat().st_mtime:
+            place(self.tracks)
             return self.info
         root = ET.parse(p).getroot()
         tracks, by_id, cues = [], {}, {}
@@ -482,6 +492,7 @@ class Library:
         on_disk = sum(1 for t in tracks if t["path"] and os.path.exists(t["path"]))
         for t in tracks:
             t["on_disk"] = bool(t["path"]) and os.path.exists(t["path"])
+        place(tracks)
         self.path, self.mtime = str(p), p.stat().st_mtime
         self.tracks, self.by_id, self.playlists, self.cues = tracks, by_id, playlists, cues
         self.nodes = nodes
@@ -504,8 +515,9 @@ def export_set(name: str, tracks: list[dict], folder: Path) -> dict:
     stamp = time.strftime("%Y-%m-%d %H.%M")
     xml_path = folder / f"{safe} ({stamp}).xml"
     m3u_path = folder / f"{safe} ({stamp}).m3u8"
-    # Use the file's current location if it was found somewhere else on this Mac
-    usable = [dict(t, path=t.get("found_path") or t.get("path")) for t in tracks if t.get("found_path") or t.get("path")]
+    # Use the file's current location if it was found somewhere else on this Mac, but never what could be another song
+    usable = [dict(t, path=t.get("path") if filefinder.maybe_another(t) else t.get("found_path") or t.get("path"))
+              for t in tracks if t.get("found_path") or t.get("path")]
 
     q = lambda v: html.escape(str(v if v is not None else ""), quote=True)  # noqa: E731
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<DJ_PLAYLISTS Version="1.0.0">',
@@ -531,5 +543,5 @@ def export_set(name: str, tracks: list[dict], folder: Path) -> dict:
         m3u.append(f"#EXTINF:{int(t.get('duration') or 0)},{label}")
         m3u.append(t["path"])
     m3u_path.write_text("\n".join(m3u) + "\n", encoding="utf-8")
-    missing = sum(1 for t in usable if t.get("incomplete") or not os.path.exists(t["path"]))
+    missing = sum(1 for t in usable if t.get("incomplete") or not filefinder.usable(t["path"]))
     return {"xml": str(xml_path), "m3u": str(m3u_path), "tracks": len(usable), "missing": missing}

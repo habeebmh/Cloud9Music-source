@@ -8,6 +8,8 @@ from collections import OrderedDict
 
 import numpy as np
 
+import filefinder
+
 SR = 44100
 FPS = 100
 HOP = SR // FPS
@@ -23,6 +25,7 @@ def _compute(path: str) -> tuple[dict, np.ndarray]:
     import essentia.standard as es
     essentia.log.infoActive = False
     essentia.log.warningActive = False
+    filefinder.must_be_here(path)
     audio = es.MonoLoader(filename=path, sampleRate=SR)()
     n = len(audio) // HOP
     if n < 2:

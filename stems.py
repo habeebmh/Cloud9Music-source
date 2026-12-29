@@ -20,6 +20,7 @@ from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file
 
 import faults
+import filefinder
 import mediain
 
 bp = Blueprint("stems", __name__)
@@ -261,6 +262,8 @@ def api_add():
     d = request.get_json(force=True)
     mode = "2" if str(d.get("mode")) == "2" else "4"
     fmt = d.get("format") if d.get("format") in FORMATS else "wav"
+    if why := mediain.refused([p for p in (f if isinstance(f, str) else f.get("path") for f in d.get("files") or []) if p]):
+        return jsonify(error=why), 400
     added = []
     for u in d.get("urls") or []:
         u = (u or "").strip()
@@ -337,6 +340,8 @@ def api_audio(jid, name):
     p = (j or {}).get("stems", {}).get(name)
     if not p or not _ours(p):
         return jsonify(error="That file isn't there any more (moved, renamed, or its drive was unplugged)."), 404
+    if not filefinder.usable(p):
+        return jsonify(error=str(filefinder.InCloud())), 404
     return send_file(p, conditional=True)
 
 
@@ -348,6 +353,8 @@ def merge(j: dict, names: list[str]) -> Path:
         raise ValueError("Pick at least two stems to save as one file.")
     if not all(_ours(stems[n]) for n in names):
         raise ValueError("Some stem files were moved or deleted.")
+    for n in names:
+        filefinder.must_be_here(stems[n])
     ext, codec = FORMATS[j["format"]]
     first = Path(stems[names[0]])
     base = first.name[:first.name.rindex(" (")]

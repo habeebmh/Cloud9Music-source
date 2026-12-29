@@ -18,6 +18,8 @@ from pathlib import Path
 import numpy as np
 from flask import Blueprint, jsonify, request
 
+import filefinder
+
 bp = Blueprint("media", __name__)
 CTX: dict = {}
 AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".flac", ".wav", ".aif", ".aiff", ".alac", ".ogg", ".opus", ".mp4",
@@ -55,6 +57,7 @@ def title_from_path(path: str) -> tuple[str, str]:
     """(artist, title) from tags, else from 'Artist - Title.mp3', else the file name."""
     try:
         import mutagen
+        filefinder.must_be_here(path)
         f = mutagen.File(path, easy=True)
         if f and f.tags:
             t, a = (f.tags.get("title") or [""])[0], (f.tags.get("artist") or [""])[0]
@@ -74,6 +77,7 @@ def title_from_path(path: str) -> tuple[str, str]:
 def duration_of(path: str) -> float | None:
     try:
         import mutagen
+        filefinder.must_be_here(path)
         f = mutagen.File(path)
         return float(f.info.length) if f and f.info else None
     except Exception:  # noqa: BLE001
@@ -83,6 +87,7 @@ def duration_of(path: str) -> float | None:
 def decode(path: str, sr: int = 44100, channels: int = 2, start: float | None = None,
            length: float | None = None) -> np.ndarray:
     """Audio as float32 (channels × samples), decoded by the bundled ffmpeg."""
+    filefinder.must_be_here(path)
     cmd = [CTX["ffmpeg"], "-v", "error", "-nostdin", "-protocol_whitelist", "file"]   # as in soundmatch.decode
     if start:
         cmd += ["-ss", f"{start:.3f}"]
@@ -139,6 +144,16 @@ def _key(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
+def refused(paths: list[str]) -> str:
+    """Why these files can't be used: the ones that are only in the cloud, by name. Empty when none is."""
+    names = [os.path.basename(p) for p in paths if os.path.isfile(p) and not filefinder.usable(p)]
+    if not names:
+        return ""
+    one = len(names) == 1
+    return (f"{', '.join(names)} {'is' if one else 'are'} only in the cloud. Download {'it' if one else 'them'} to this Mac, "
+            f"or take {'it' if one else 'them'} off the list, then try again.")
+
+
 def where_label(path: str) -> str:
     if path.startswith("/Volumes/"):
         return path.split("/")[2]
@@ -167,12 +182,13 @@ def search(q: str, limit: int = 60) -> dict:
         hay = _key(f"{t.get('artist', '')} {t.get('title', '')}")
         if all(w in hay for w in words):
             p = t.get("found_path") or t.get("path") or ""
-            on_disk = bool(p) and os.path.isfile(p)
+            on_disk = filefinder.usable(p)
+            where = where_label(p) if on_disk else "more than one file fits" if t.get("unclear") else "file not found"
             if p in seen:
                 continue
             seen.add(p)
             out.append({"path": p if on_disk else None, "artist": t.get("artist") or "", "title": t.get("title") or "",
-                        "where": "rekordbox" + (f" · {where_label(p)}" if on_disk else " · file not found"),
+                        "where": f"rekordbox · {where}",
                         "duration": t.get("duration"), "bpm": t.get("bpm"), "key": t.get("key"),
                         "rekordbox": True, "playable": on_disk})
             if len(out) >= limit:
@@ -188,8 +204,10 @@ def search(q: str, limit: int = 60) -> dict:
                 a, t = ("", Path(p).stem)
                 if " - " in t:
                     a, t = (x.strip() for x in t.split(" - ", 1))
-                out.append({"path": p, "artist": a, "title": t, "where": where_label(p), "folder": str(Path(p).parent),
-                            "playable": True})
+                here = filefinder.usable(p)
+                out.append({"path": p if here else None, "artist": a, "title": t,
+                            "where": where_label(p) + ("" if here else " · only in the cloud, or gone"),
+                            "folder": str(Path(p).parent), "playable": here})
     qk = " ".join(words)
 
     def rank(r):

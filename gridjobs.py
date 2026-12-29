@@ -24,6 +24,7 @@ from pathlib import Path
 
 import beatgrid
 import faults
+import filefinder
 import hotcues
 from analysis import AUDIO_EXTS, _exit_with_parent, read_tags, write_tags
 
@@ -141,10 +142,16 @@ class Batches:
                 it["status"] = "cancelled"
                 return
             path = it["path"]
-            if not path or not os.path.isfile(path):
+            if it.get("unclear"):
+                it.update(status="error", error=f"Not used: {filefinder.UNCLEAR}.")
+                return
+            if not filefinder.usable(path):
                 it.update(status="missing", error="The file isn't on this Mac or a connected drive.")
                 return
             st = os.stat(path)
+            if filefinder.cut_off(st.st_size, it.get("rb_size")):
+                it.update(status="error", error="The file is cut off (an incomplete copy). Copy it again.")
+                return
             if not it.get("title"):
                 tags = read_tags(path)
                 it.update(title=tags["title"], artist=tags["artist"] or "")
@@ -367,6 +374,7 @@ class Batches:
         except OSError:
             return
         try:
+            filefinder.must_be_here(path)
             if self.procs is None:
                 self.procs = ProcessPoolExecutor(max_workers=self.workers + 1, initializer=_exit_with_parent,
                                                  initargs=(os.getpid(),))
@@ -459,10 +467,21 @@ class Batches:
         done = [it for it in b["items"] if it["status"] == "done" and it.get("result")]
         if not done:
             raise ValueError("Nothing analyzed yet in this batch.")
-        res = export_grids(b["name"], done, folder, cue=b["options"].get("first_beat_cue"),
+        sure, others = [], []
+        for it in done:                                      # importing writes to the entry at `xml_path`
+            (sure if self._is_the_song(it) else others).append(it)
+        if not sure:
+            raise ValueError(f"Nothing was exported: {filefinder.MAYBE_ANOTHER}.")
+        res = export_grids(b["name"], sure, folder, cue=b["options"].get("first_beat_cue"),
                            app_version=app_version, hot_cues=b["options"].get("hot_cues", True))
+        res["skipped"] = [{"title": it.get("title") or Path(it["path"]).stem, "why": filefinder.MAYBE_ANOTHER}
+                          for it in others]
         b["export"] = res
         return res
+
+    def _is_the_song(self, it: dict) -> bool:
+        recorded = {"path": it.get("xml_path") or it["path"], "size": it.get("rb_size")}
+        return filefinder.is_the_song(it["path"], self.store.size(it["path"]), recorded, it.get("moved"))
 
     # ---------------------------------------------------------------- views
     @staticmethod

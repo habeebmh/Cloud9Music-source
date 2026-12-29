@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from flask import Blueprint, jsonify, request
 
 import faults
+import filefinder
 import mediain
 from libsync.engine import UNFINISHED, Engine, Settings, left_by_sync, name_kept
 from libsync.m3u_export import file_name, numbered
@@ -194,8 +195,10 @@ def _review(source, target: str, selected: list[str] | None, tags: bool, destina
 
 def _spellings(path: str) -> list[str]:
     """Every way the grid store may spell this file: rekordbox and macOS can store the same accent differently."""
-    with open(path, "rb") as f:
-        on_disk = os.fsdecode(fcntl.fcntl(f, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0])
+    on_disk = path
+    if filefinder.usable(path):
+        with open(path, "rb") as f:
+            on_disk = os.fsdecode(fcntl.fcntl(f, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0])
     names = dict.fromkeys((path, on_disk, unicodedata.normalize("NFC", path), unicodedata.normalize("NFD", path)))
     return [n for n in names if os.path.exists(n) and os.path.samefile(n, path)]
 

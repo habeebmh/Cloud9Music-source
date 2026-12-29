@@ -32,9 +32,11 @@ import subprocess
 import time
 import unicodedata
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import faults
+import filefinder
+from libsync.rekordbox_library import dropbox_roots
 
 KEEP_BACKUPS = 3
 PHRASE_KIND = {"Intro": 1, "Up": 2, "Down": 3, "Chorus": 5, "Outro": 6}   # rekordbox's "high" phrase set
@@ -318,6 +320,51 @@ def _sent_ids(data_dir: Path) -> dict:
 OFFSET_RATE, OFFSET_WINDOW = 11025, 45               # Hz; seconds of audio compared, twice
 
 
+def _track(path, size, service, local_path=None, org_path=None) -> dict:
+    return {"path": path, "size": size, "service": service, "local_path": local_path, "org_path": org_path}
+
+
+def _track_of(c) -> dict:
+    return _track(c.FolderPath, c.FileSize, c.ServiceID, c.rb_LocalFolderPath, c.OrgFolderPath)
+
+
+def _file_of(track: dict) -> str | None:
+    """The file an entry in the collection stands for, when it is here to open."""
+    own = filefinder.own_files(track, dropbox_roots())
+    return own[0] if len(own) == 1 and filefinder.usable(own[0]) else None
+
+
+def _spellings(path: str) -> set[str]:
+    """A path as it is and with its accents stored either way: rekordbox and the disk can differ."""
+    return {path, unicodedata.normalize("NFC", path), unicodedata.normalize("NFD", path)}
+
+
+def _entry(db, it: dict):
+    """The collection entry with the item's rekordbox ID, or for its file."""
+    from pyrekordbox.masterdb import models
+    here = db.query(models.DjmdContent).filter_by(rb_local_deleted=0)
+    c = here.filter_by(ID=str(it["rb_id"])).first() if it.get("rb_id") else None
+    for p in (it.get("xml_path"), it.get("path")):
+        c = c or (here.filter(models.DjmdContent.FolderPath.in_(_spellings(p))).first() if p else None)
+    return c or _dropbox_entry(db, it.get("path"))
+
+
+def _dropbox_entry(db, path: str | None):
+    """The entry for a file in Dropbox, which rekordbox records without the Dropbox folder (see filefinder.py)."""
+    from pyrekordbox.masterdb import models
+    real, roots = PurePosixPath(os.path.realpath(path or "")), dropbox_roots()
+    for root in roots:
+        for folder in (root / "rekordbox", root):
+            if not real.is_relative_to(folder):
+                continue
+            for c in (db.query(models.DjmdContent).filter_by(ServiceID=filefinder.DROPBOX, rb_local_deleted=0)
+                      .filter(models.DjmdContent.FolderPath.in_(_spellings(f"/{real.relative_to(folder)}")))):
+                own = filefinder.own_files(_track_of(c), roots)
+                if len(own) == 1 and os.path.samefile(own[0], real):
+                    return c
+    return None
+
+
 def _opening(path: str):
     """The file's first minute and a half, mono, for `_offset`."""
     import numpy as np
@@ -363,16 +410,16 @@ def _copies(db, content, shift: float, path: str) -> list:
         same_size = o.FileSize == content.FileSize
         if not content.ArtistID and not same_size:
             continue
-        here = o.FolderPath and os.path.isfile(o.FolderPath)
-        if here and os.path.isfile(path):
-            trim, later = beatgrid.mp3_trim(o.FolderPath), 0.0
-            if os.path.getsize(path) != os.path.getsize(o.FolderPath) or trim != beatgrid.mp3_trim(path):
+        theirs = _file_of(_track_of(o))
+        if theirs and filefinder.usable(path):
+            trim, later = beatgrid.mp3_trim(theirs), 0.0
+            if os.path.getsize(path) != os.path.getsize(theirs) or trim != beatgrid.mp3_trim(path):
                 analyzed = analyzed if analyzed is not None else _opening(path)
-                later = _offset(analyzed, _opening(o.FolderPath))
+                later = _offset(analyzed, _opening(theirs))
             if later is not None:
                 out.append((o, later + trim))
         elif same_size:
-            out.append((o, beatgrid.mp3_trim(o.FolderPath) if here else shift))
+            out.append((o, beatgrid.mp3_trim(theirs) if theirs else shift))
     return out
 
 
@@ -381,11 +428,13 @@ def _norm(s: str | None) -> str:
 
 
 def _song_index(db) -> dict:
-    """The collection by (title, artist): [(ID, length, path, file size, analysis path)], newest entry first."""
+    """The collection by (title, artist): [(ID, length, path, file size, analysis path, service, local
+    path, original path)], newest entry first."""
     from pyrekordbox.masterdb import models as m
     out: dict = {}
     rows = (db.query(m.DjmdContent.ID, m.DjmdContent.Length, m.DjmdContent.FolderPath, m.DjmdContent.FileSize,
-                     m.DjmdContent.AnalysisDataPath, m.DjmdContent.Title, m.DjmdArtist.Name)
+                     m.DjmdContent.AnalysisDataPath, m.DjmdContent.ServiceID, m.DjmdContent.rb_LocalFolderPath,
+                     m.DjmdContent.OrgFolderPath, m.DjmdContent.Title, m.DjmdArtist.Name)
             .outerjoin(m.DjmdArtist, m.DjmdArtist.ID == m.DjmdContent.ArtistID)
             .filter(m.DjmdContent.rb_local_deleted == 0).order_by(m.DjmdContent.created_at.desc(), m.DjmdContent.ID))
     for *entry, title, artist in rows:
@@ -411,13 +460,14 @@ def _same_song(it: dict, index: dict, share: Path, used: set) -> tuple[str | Non
              and abs((e[1] or 0) - float(r.get("duration") or 0)) <= 1.5]
     if not found:
         return None, "not in your rekordbox collection"
-    here = os.path.isfile(path)
+    here = filefinder.usable(path)
     mine = _audio_id(path) if here else None
     same = []
     for e in found:
-        if here and e[2] and os.path.isfile(e[2]):
-            ok = (mine and _audio_id(e[2]) == mine
-                  and abs(beatgrid.mp3_trim(e[2]) - float(r.get("rb_shift") or 0.0)) < 0.001)
+        theirs = _file_of(_track(e[2], e[3], *e[5:])) if here else None
+        if theirs:
+            ok = (mine and _audio_id(theirs) == mine
+                  and abs(beatgrid.mp3_trim(theirs) - float(r.get("rb_shift") or 0.0)) < 0.001)
         else:                                       # one of the two files isn't here to compare: same size to the byte
             ok = it.get("size") and e[3] == it["size"]
         if ok:
@@ -434,8 +484,8 @@ def _same_song(it: dict, index: dict, share: Path, used: set) -> tuple[str | Non
 
 def send(items: list[dict], db_path: str, data_dir: Path, name: str, bar1_cue: bool = False,
          hot_cues: bool = True, _allow_running: bool = False) -> dict:
-    """items: [{path, title, artist, size, rb_id?, result}] (result as the Analyze tab keeps it, edits applied;
-    size: the analyzed file's, in bytes)."""
+    """items: [{path, title, artist, size, rb_id?, moved?, result}] (result as the Analyze tab keeps it, edits applied;
+    size: the analyzed file's, in bytes; moved: whether the file was found only by its name)."""
     if rekordbox_running() and not _allow_running:
         raise SendError("Quit rekordbox first. It must be closed while the app writes into its library.")
     db_path = Path(db_path)
@@ -458,17 +508,16 @@ def send(items: list[dict], db_path: str, data_dir: Path, name: str, bar1_cue: b
     db = rbdb.MasterDatabase(path=str(db_path), db_dir=str(db_path.parent))
     db.playlist_xml = None        # playlists aren't touched, so leave rekordbox's playlist file alone
     try:
-        def exact(it):
-            c = db.query(models.DjmdContent).filter_by(ID=str(it["rb_id"])).first() if it.get("rb_id") else None
-            for p in {it.get("xml_path"), it.get("path")} - {None}:
-                c = c or db.query(models.DjmdContent).filter_by(FolderPath=p).first()
-            return None if c is None or c.rb_local_deleted else c
-
-        matches = [exact(it) for it in items]        # these come first: a song found by title never takes their entry
-        used, index = {c.ID for c in matches if c}, None
-        for it, content in zip(items, matches):
+        matches = [_entry(db, it) for it in items]        # these come first: a song found by title never takes their entry
+        sure = [c is None or filefinder.is_the_song(it.get("path"), it.get("size"), _track_of(c), it.get("moved"))
+                for it, c in zip(items, matches)]
+        used, index = {c.ID for c, ok in zip(matches, sure) if c and ok}, None
+        for it, content, ok in zip(items, matches, sure):
             label = it.get("title") or Path(it.get("path") or "").stem
             r = it.get("result") or {}
+            if not ok:
+                report["skipped"].append({"title": label, "why": filefinder.MAYBE_ANOTHER})
+                continue
             if content is None:
                 index = index if index is not None else _song_index(db)
                 cid, why = _same_song(it, index, share, used)

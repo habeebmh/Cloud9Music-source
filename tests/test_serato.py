@@ -261,6 +261,20 @@ class AnalysisKeepsAndSurvives(unittest.TestCase):
         self.assertEqual(json.loads(sent_f.read_text()), {})
         self.assertFalse(bdir.exists())
 
+    def test_undo_leaves_a_song_that_is_only_in_the_cloud_and_finishes_later(self):
+        rep = self.send(self.a, self.b)
+        sent, inode = self.a.read_bytes(), self.a.stat().st_ino
+        with mock.patch("filefinder.cloud_only", lambda info: info.st_ino == inode), \
+                self.assertRaises(serato.SendError) as caught:
+            serato.undo(self.data)
+        for part in ("restored 1 of 2", "only in the cloud", "a.wav", "ownload", "Undo again"):
+            self.assertIn(part, str(caught.exception))
+        self.assertEqual((self.a.read_bytes(), self.frames(self.b)), (sent, self.before))
+        self.assertEqual(list(json.loads((Path(rep["backup"]) / "manifest.json").read_text())["tags"]), [str(self.a)])
+        serato.undo(self.data)
+        self.assertEqual(self.frames(self.a), self.before)
+        self.assertFalse(Path(rep["backup"]).exists())
+
     def test_undo_skips_a_deleted_song_and_older_sends_can_still_be_undone(self):
         self.send(self.b)
         after_first = self.frames(self.b)

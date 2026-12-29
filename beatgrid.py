@@ -30,6 +30,8 @@ import math
 
 import numpy as np
 
+import filefinder
+
 SR = 44100
 HOP = 441                      # 10 ms analysis frames
 FPS = SR / HOP
@@ -776,6 +778,7 @@ def analyze(path: str, options: dict | None = None) -> dict:
     essentia.log.infoActive = False
     essentia.log.warningActive = False
     o = normalize_options(options)
+    filefinder.must_be_here(path)
     audio = es.MonoLoader(filename=path, sampleRate=SR)()
     duration = len(audio) / SR
     out: dict = {"duration": round(duration, 2), "mode": o["mode"], "engine": ENGINE_VERSION}

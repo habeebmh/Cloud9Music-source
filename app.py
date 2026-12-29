@@ -585,8 +585,8 @@ def refresh_library(force: bool = False) -> dict:
             changed = force or lib is not lib_state["lib"] or (lib.changed(path) if hasattr(lib, "changed")
                                                                  else lib.path != path)
             if changed:
-                info = lib.load(path)
-                counts = filefinder.relocate(lib.tracks, FILE_INDEX)
+                counts: dict = {}
+                info = lib.load(path, lambda tracks: counts.update(filefinder.relocate(tracks, FILE_INDEX)))
                 lib_state["lib"] = lib
                 age_days = (time.time() - info["exported"]) / 86400
                 live = getattr(lib, "kind", "") == "rekordbox"
@@ -613,15 +613,26 @@ def library_status(load: bool = True) -> dict:
 def library_watcher() -> None:
     """Keeps the library in sync while the app is open: rekordbox edits, drives connected, moved files.
     Loads the library right away; the moved-file scan (slow on big drives) runs after, outside the lock."""
+    seen = None
     while True:
         try:
-            refresh_library()
-            if FILE_INDEX.stale() or not FILE_INDEX.built_at:
-                FILE_INDEX.build()
-                refresh_library(force=True)          # now with moved files found
+            seen = watch_library(seen)
         except Exception:  # noqa: BLE001
             pass
         time.sleep(10)
+
+
+def watch_library(seen: tuple | None) -> tuple:
+    """One look: (the drives connected, when every song's file was last looked for), to pass to the next one."""
+    status, now, drives = refresh_library(), time.time(), FILE_INDEX.mounted_volumes()
+    if seen is None:
+        seen = drives, now
+    elif seen[0] != drives or now - seen[1] > 1800:
+        status, seen = refresh_library(force=True), (drives, now)
+    if status.get("to_find") and FILE_INDEX.stale():
+        FILE_INDEX.build()
+        refresh_library(force=True)          # now with moved files found
+    return seen
 
 
 def current_library() -> tuple[object | None, dict]:
@@ -652,7 +663,7 @@ def sound_pool() -> list[dict]:
     lib = lib_state["lib"] if library_status(load=False).get("loaded") else None
     for t in getattr(lib, "tracks", None) or []:
         p = t.get("found_path") or t.get("path") or ""
-        if p and p not in seen and mediain.is_audio(p) and os.path.isfile(p):
+        if p and p not in seen and mediain.is_audio(p) and filefinder.usable(p):
             seen.add(p)
             out.append({"path": p, "name": f"{t.get('artist') or ''} - {t.get('title') or ''}".strip(" -") or Path(p).stem,
                         "where": "rekordbox"})
@@ -727,7 +738,7 @@ def api_music_check_lyrics():
     """Explicit / Clean for downloads from before the check (or from while it was off), when you ask."""
     paths = (request.get_json(silent=True) or {}).get("paths") or []
     queued = sum(lyrics.queue(p, asked=True) for p in paths
-                 if isinstance(p, str) and Path(p).is_file() and DOWNLOAD_DIR in Path(p).parents)
+                 if isinstance(p, str) and filefinder.usable(p) and DOWNLOAD_DIR in Path(p).parents)
     return jsonify(queued=queued)
 
 
@@ -829,8 +840,9 @@ def api_library_source():
 
 @app.post("/api/library/refresh")
 def api_library_refresh():
-    FILE_INDEX.build()               # also re-scan for moved files
-    refresh_library(force=True)
+    if refresh_library(force=True).get("to_find"):
+        FILE_INDEX.build()               # also re-scan for moved files
+        refresh_library(force=True)
     return jsonify(library_status(load=False) | {"presets": {k: v["label"] for k, v in setbuilder.PRESETS.items()}})
 
 
@@ -951,6 +963,8 @@ def preview_clip(uid: str) -> tuple[Path | None, dict]:
     t = last_sets.get(uid)
     if not t:
         return None, {"error": "Build a set first."}
+    if t.get("unclear"):
+        return None, {"error": f"Not used: {filefinder.UNCLEAR}."}
     lib = lib_state["lib"]
     return clip_of(t.get("found_path") or t.get("path"),
                    getattr(lib, "cues", {}).get(uid[2:], []) if uid.startswith("r:") and lib else [])
@@ -958,10 +972,12 @@ def preview_clip(uid: str) -> tuple[Path | None, dict]:
 
 def clip_of(path: str | None, cues: list | None = None) -> tuple[Path | None, dict]:
     """A 30-second clip of any song file, starting just before its first drop (or its loudest part)."""
-    if not path or not os.path.isfile(path) or Path(path).suffix.lower() not in analysis.AUDIO_EXTS:
+    if not filefinder.usable(path) or Path(path).suffix.lower() not in analysis.AUDIO_EXTS:
         return None, {"error": "This song's file isn't on this Mac or a connected drive."}
     st = os.stat(path)
     with preview_lock:
+        if not filefinder.usable(path):                       # the wait for other previews can be long
+            return None, {"error": str(filefinder.InCloud())}
         info = STORE.preview(path, st.st_size, st.st_mtime)
         if not info:
             found = analysis.find_drop(path, str(VENV_BIN / "ffmpeg"), cues or [])

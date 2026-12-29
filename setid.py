@@ -36,6 +36,7 @@ from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file
 
 import faults
+import filefinder
 import mediain
 import soundmatch
 import sources
@@ -251,6 +252,7 @@ def tracklist_from(info: dict) -> list[dict]:
 
 # ------------------------------------------------------------------ recognition
 def _clip_wav(path: str, start: float) -> bytes:
+    filefinder.must_be_here(path)
     raw = subprocess.run([mediain.CTX["ffmpeg"], "-v", "error", "-nostdin", "-protocol_whitelist", "file",
                           "-ss", f"{start:.2f}", "-i", "file:" + path, "-t", str(CLIP), "-vn", "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
                          capture_output=True).stdout
@@ -516,7 +518,7 @@ class HaveIndex:
             if want and want <= cw | set(norm(t.get("title") or "").split()) and (not aw or aw & (a | cw)):
                 tw = set(norm(t.get("title") or "").split())
                 p = t.get("found_path") or t.get("path") or ""
-                on = bool(p) and os.path.isfile(p)
+                on = filefinder.usable(p)
                 if p in seen:
                     continue
                 seen.add(p)
@@ -531,8 +533,9 @@ class HaveIndex:
                     if p in seen or not mediain.is_audio(p):
                         continue
                     seen.add(p)
-                    out.append({"where": mediain.where_label(p), "path": p, "on_disk": True,
-                                "name": Path(p).name, "drive": mediain.where_label(p),
+                    on = filefinder.usable(p)
+                    out.append({"where": mediain.where_label(p), "path": p if on else None, "on_disk": on,
+                                "name": Path(p).name, "drive": mediain.where_label(p) if on else None,
                                 "other_version": bool(vw and not vw <= words)})
         out.sort(key=lambda h: (h["other_version"], not h.get("rekordbox"), not h["on_disk"]))
         return out[:6]
@@ -673,6 +676,8 @@ def api_get(jid):
 @bp.post("/api/setid")
 def api_add():
     d = request.get_json(force=True)
+    if why := mediain.refused([p for p in d.get("files") or [] if isinstance(p, str)]):
+        return jsonify(error=why), 400
     added = []
     for u in d.get("urls") or []:
         u = (u or "").strip()
@@ -733,6 +738,8 @@ def api_audio(jid):
     p = (j or {}).get("src", {}).get("path")
     if not p or not os.path.isfile(p):
         return jsonify(error="That file isn't there any more (moved, renamed, or its drive was unplugged)."), 404
+    if not filefinder.usable(p):
+        return jsonify(error=str(filefinder.InCloud())), 404
     return send_file(p, conditional=True)
 
 

@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 import analysis
+import filefinder
 import genresound as G
 
 PER_GENRE = 120          # songs per genre to learn from
@@ -117,7 +118,8 @@ class GenreService:
         for t in rb:
             g = analysis.display_genre(t.get("genre"))
             p = t.get("found_path") or t.get("path")
-            if g and p and p not in seen and self.usable(g) and len(out.get(g, [])) < PER_GENRE * 3:
+            if g and p and p not in seen and self.usable(g) and len(out.get(g, [])) < PER_GENRE * 3 \
+                    and filefinder.usable(p):
                 out.setdefault(g, []).append((p, t.get("duration")))
                 seen.add(p)
         return out
@@ -134,7 +136,7 @@ class GenreService:
                 self.state["learning"] = len(todo)
                 done = 0
                 for p, d, g in todo:
-                    if not os.path.isfile(p):
+                    if not filefinder.usable(p):
                         continue
                     try:
                         self._fp(p, d)

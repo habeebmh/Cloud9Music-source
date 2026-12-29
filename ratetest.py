@@ -17,6 +17,7 @@ from flask import Blueprint, jsonify, request
 
 import analysis
 import beta
+import filefinder
 
 bp = Blueprint("ratetest", __name__)
 CTX: dict = {}
@@ -66,7 +67,7 @@ def candidates() -> dict[str, list[dict]]:
         if t.get("on_disk") and t.get("genre"):
             add(t.get("found_path") or t.get("path"), t["genre"], t.get("artist"), t.get("title"), "rekordbox")
     for p in CTX["serato_paths"]():
-        if p not in seen and os.path.isfile(p):
+        if p not in seen and filefinder.usable(p):
             tags = analysis.read_tags(p)
             add(p, tags.get("genre"), tags.get("artist"), tags.get("title"), "serato")
     for r in CTX["downloads"]():
