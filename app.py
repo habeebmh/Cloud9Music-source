@@ -411,6 +411,7 @@ import genres  # noqa: E402
 import lyrics  # noqa: E402
 import serato  # noqa: E402
 import synctab  # noqa: E402
+import librarytab  # noqa: E402
 import beta  # noqa: E402
 import crashes  # noqa: E402
 import appupdate  # noqa: E402
@@ -684,6 +685,9 @@ serato.tagged = synctab.tagged = GRIDS.store.file_changed
 # Sync tab (synctab.py): playlists, cues and beat grids between rekordbox, Serato DJ 4 and playlist files.
 synctab.init(app, data_dir=DATA_DIR, app_version=APP_VERSION, exports=SETS_DIR / "Sync", sending=sending_to_serato,
              rekordbox_db=lambda: next((d["path"] for d in rekordbox.rekordbox_databases() if d["exists"]), None))
+# Library tab (librarytab.py): the loaded rekordbox library as one table, its problems, duplicates and history.
+librarytab.init(app, state=lib_state, refresh=refresh_library, searched=lambda: bool(FILE_INDEX.built_at),
+                clip=lambda path, cues: clip_of(path, cues), sets=SETS_DIR)
 lyrics.init(store=STORE, analyzer=ANALYZER, data_dir=DATA_DIR, tagged=GRIDS.store.file_changed,
             enabled=lambda: load_settings().get("lyrics_check", True))
 # History by date (Download, Set builder, Stems, Cloud Catch).

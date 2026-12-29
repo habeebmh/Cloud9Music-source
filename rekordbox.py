@@ -510,6 +510,8 @@ def _kind(path: str) -> str:
 
 def export_set(name: str, tracks: list[dict], folder: Path) -> dict:
     """Write the set as rekordbox XML (playlist + tracks) and as an .m3u8 playlist."""
+    from libsync.m3u_export import one_line
+
     folder.mkdir(parents=True, exist_ok=True)
     safe = re.sub(r'[<>:"/\\|?*]', "_", name).strip() or "Cloud9 set"
     stamp = time.strftime("%Y-%m-%d %H.%M")
@@ -535,9 +537,9 @@ def export_set(name: str, tracks: list[dict], folder: Path) -> dict:
     lines += ["      </NODE>", "    </NODE>", "  </PLAYLISTS>", "</DJ_PLAYLISTS>", ""]
     xml_path.write_text("\n".join(lines), encoding="utf-8")
 
-    m3u = ["#EXTM3U", f"#PLAYLIST:{name}"]
+    m3u = ["#EXTM3U", f"#PLAYLIST:{one_line(name)}"]
     for t in usable:
-        artist, title = t.get("artist") or "", t.get("title") or ""
+        artist, title = (one_line(t.get(k) or "") for k in ("artist", "title"))
         same = lambda x: unicodedata.normalize("NFKC", x).casefold()   # 'A， B' (full-width comma) = 'A, B'
         label = title if (not artist or same(title).startswith(same(artist))) else f"{artist} - {title}"
         m3u.append(f"#EXTINF:{int(t.get('duration') or 0)},{label}")
